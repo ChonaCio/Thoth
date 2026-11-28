@@ -790,10 +790,12 @@ sites added as **sources**, with its metadata and chapter list.
   `(Colored Edition)`, `(Official English Raw)`, `(Full Color Official Translation)`, `(Colorized)`, `(In Color)`;
   `(Official Manhwa)`, `[Official Webtoon]`, `(Official Light Novel)` are noise, and when the site gives no type the
   kind named becomes the work's type.
-- **Change a version by hand.** When a title says the wrong version (a work found *Raw* that is colored), an
-  administrator opens the work's version and uses **Change version**: *From the title* or the versions ticked
-  (none = Regular). It applies to every site of that version, stays when the sites are read again, and the page
-  says "version set by hand (the title says …)".
+- **Change a version by hand.** When a title says the wrong version (a work found *Regular* that is colored), an
+  administrator opens the work and uses **Change version** (on the page, or on a site's tab of a merged work):
+  *From the title* or the versions ticked (none = Regular), for **one site's entry** or all sites of that version.
+  It stays when the sites are read again, and the page says "version set by hand (the title says …)". A merged
+  work whose sites end up in different versions stays merged and shows a tab per version (the colored site's
+  entry under *Colored*, the others under *Regular*).
 - **A work's chapters:** tabs over the list — **All chapters** (every chapter of every source once, with a link to
   each source that has it; premium ones marked) and one tab per source.
 - **Changed reading settings are applied to every work:** when a source's selectors, clicks, patterns or kind of

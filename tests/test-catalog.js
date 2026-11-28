@@ -476,6 +476,17 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   ok(det.allChapters.length === 6 && det.allChapters[0].n === '6' && det.allChapters.every(c => c.links.length === 1 && c.links[0].u) && det.allChapters.find(c => c.n === '4').links[0].name === 'Madara site',
     `one chapter list for every source, each with its source's link (${det.allChapters.map(c => c.n + ':' + c.links.map(l => l.name).join('+')).join(' ')})`);
   ok(!(await call('GET', '/api/catalog/merge-suggestions')).data.groups.some(x => x.key === g.key), 'a merged group is no longer suggested');
+  // One site's entry of the merged work is really the colored version: the work stays merged, a tab per version
+  const otherSrc = det.sources.find(s => s.key !== det.primaryKey);
+  ok((await call('PUT', '/api/catalog/work/edition', { key: det.key, editions: ['colored'], source: 'nope:1' })).status === 400, 'only a site of the work');
+  const oneEd = (await call('PUT', '/api/catalog/work/edition', { key: det.key, editions: ['colored'], source: otherSrc.key })).data;
+  const mainNow = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(det.key)}`)).data.work;
+  const colNow = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(oneEd.key)}`)).data.work;
+  ok(oneEd.edition === 'colored' && oneEd.key === det.key + '~colored' && mainNow.sources.length === 1 && mainNow.edition === 'base' && colNow.sources[0].key === otherSrc.key &&
+    colNow.groupId === mg.groupId && colNow.title === mainNow.title && mainNow.versions.map(v => v.edition).join() === 'base,colored' && (await call('GET', '/api/catalog?q=blue%20moon')).data.total === 1,
+    `one site's entry set Colored: still one merged work, its sites in two versions (${mainNow.versions.map(v => v.edition + ':' + v.sources.join('+')).join(', ')})`);
+  await call('PUT', '/api/catalog/work/edition', { key: oneEd.key, editions: 'auto', source: otherSrc.key });
+  ok((await call('GET', `/api/catalog/work?key=${encodeURIComponent(det.key)}`)).data.work.sources.length === 2, 'back to the title\'s version: one version again');
   await call('DELETE', `/api/catalog/merge/${mg.groupId}`);
   ok((await call('GET', '/api/catalog?q=blue%20moon')).data.total === 2, 'separating them again');
   let corr = (await call('GET', '/api/catalog/corrections')).data;

@@ -1921,22 +1921,30 @@
   // "Raw + Uncensored", "Regular" for a version's key ('raw+uncensored', 'base')
   function editionNames(key) { return String(key || 'base').split('+').map(editionLabel).join(' + '); }
   // Setting a catalog work's version by hand: the title's, or the versions ticked (none: Regular)
-  function catEditionDialog(key) {
+  // (one site's entry of a merged work, or all of them: a merged work whose sites differ gets a tab per version)
+  function catEditionDialog(key, sourceKey) {
     var d = catWorkState(key), w = d && d.work;
     if (!w) return;
-    var now = w.editions || [];
+    var now = w.editions || [], one = w.sources.filter(function (s) { return s.key === sourceKey; })[0];
+    var src = one || (w.sources.length === 1 ? w.sources[0] : null);
+    var fields = w.sources.length > 1 ? [{ name: 'source', label: t('cat.editionSource'), type: 'select', value: one ? one.key : '', help: t('cat.editionSourceHelp'),
+      options: [{ value: '', label: t('cat.editionAllSources', { count: w.sources.length }) }].concat(w.sources.map(function (s) {
+        return { value: s.key, label: s.name + (s.title && s.title !== w.title ? ' — ' + s.title : '') + (s.editionSet ? ' (' + t('cat.editionByHand') + ')' : '') };
+      })) }] : [];
     openForm({
       title: t('cat.editionTitle'),
       note: t('cat.editionNote'),
-      fields: [
-        { name: 'mode', label: t('cat.editionMode'), type: 'select', value: w.editionSet ? 'set' : 'auto',
-          options: [{ value: 'auto', label: t('cat.editionAuto', { version: editionNames(w.titleEdition || w.edition) }) }, { value: 'set', label: t('cat.editionManual') }] }
-      ].concat(['colored', 'raw', 'uncensored', 'animated'].map(function (e) {
+      fields: fields.concat([
+        { name: 'mode', label: t('cat.editionMode'), type: 'select', value: (src ? src.editionSet : w.editionSet) ? 'set' : 'auto',
+          options: [{ value: 'auto', label: t('cat.editionAuto', { version: editionNames(src ? src.titleEdition : w.titleEdition || w.edition) }) }, { value: 'set', label: t('cat.editionManual') }] }
+      ]).concat(['colored', 'raw', 'uncensored', 'animated'].map(function (e) {
         return { name: 'ed-' + e, label: editionLabel(e), type: 'checkbox', value: now.indexOf(e) !== -1, showWhen: { field: 'mode', value: 'set' } };
       })),
       onSubmit: function (v) {
         var list = v.mode === 'auto' ? 'auto' : ['colored', 'raw', 'uncensored', 'animated'].filter(function (e) { return v['ed-' + e]; });
-        return api('PUT', '/api/catalog/work/edition', { key: w.key, editions: list }).then(function (r) {
+        var body = { key: w.key, editions: list };
+        if (v.source) body.source = v.source;
+        return api('PUT', '/api/catalog/work/edition', body).then(function (r) {
           cache.catWork = {}; cache.catalog = null; cache.catMerge = null;
           A().toast(t('cat.editionSaved', { version: editionNames(r.edition) }));
           if (r.key && r.key !== key) location.hash = '#catalog/work?key=' + encodeURIComponent(r.key);
@@ -1994,6 +2002,7 @@
         '<div class="cat-source__head"><h2 class="card__title cat-source__title">' + sourceIconHtml(s.sourceId, 'src-icon--sm') + esc(s.name) + '</h2>' +
           (s.url ? '<a class="btn btn--text btn--small" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + icon('open_in_new') + esc(t('cat.openOnSite')) + '</a>' : '') +
           // A merged work: this source's entry can be split off (it becomes its own work again)
+          (isAdmin() && w.sources.length > 1 ? '<button class="btn btn--text btn--small" data-lib="cat-edition" data-work="' + esc(key) + '" data-key="' + esc(s.key) + '">' + esc(t('cat.editionChange')) + '</button>' : '') +
           (isAdmin() && w.groupId && w.sources.length > 1 ? '<button class="btn btn--text btn--small" data-lib="cat-split" data-id="' + esc(w.groupId) + '" data-key="' + esc(s.key) + '" title="' + esc(t('cat.splitHelp')) + '">' + esc(t('cat.split')) + '</button>' : '') + '</div>' +
         (s.title && s.title !== w.title ? '<p class="small"><strong>' + esc(s.title) + '</strong></p>' : '') +
         (s.error ? '<p class="notice notice--error small">' + esc(s.error) + '</p>' : '') +
@@ -5225,7 +5234,7 @@
         if (cw) { cw.showAll = cw.showAll || {}; cw.showAll[btn.dataset.key] = true; A().renderPage(); }
         return;
       }
-      case 'cat-edition': return catEditionDialog(btn.dataset.work);
+      case 'cat-edition': return catEditionDialog(btn.dataset.work, btn.dataset.key || null);
       case 'cat-unmerge':
         if (!confirm(t('cat.unmerge') + '?')) return;
         return api('DELETE', '/api/catalog/merge/' + encodeURIComponent(id)).then(function () {

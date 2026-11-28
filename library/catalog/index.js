@@ -626,13 +626,20 @@ function setTitleCleanup(list) {
   try { merged = autoMerge(); } catch (e) { console.error('[catalog] automatic merge:', e.message); }
   return Object.assign(titleCleanup(), { merged });
 }
-// A version set by hand (found Raw by its title, but it's Colored): every entry of that version of the work gets
-// the versions given (['colored'], ['raw', 'uncensored'], [] = Regular); null or 'auto' goes back to the titles'.
-// → { key: the version's key now, edition, editionSet }
-function setEdition(key, editions) {
+// A version set by hand (found Regular by its title, but it's Colored): one site's entry (`source`, a source key
+// of the work) or every entry of that version of the work gets the versions given (['colored'],
+// ['raw', 'uncensored'], [] = Regular); null or 'auto' goes back to the titles'. A merged work whose sites end up
+// in different versions shows one version per tab (still merged).
+// → { key: the changed entry's version key now, edition, editionSet }
+function setEdition(key, editions, source = null) {
   catalogItems();
-  const it = itemsMemo.byKey.get(String(key || ''));
+  let it = itemsMemo.byKey.get(String(key || ''));
   if (!it) throw err(404, 'notFound');
+  if (source) {
+    const s = it.sources.find(x => x.key === source);
+    if (!s) throw err(400, 'invalid');
+    it = Object.assign({}, it, { sources: [s] });
+  }
   const auto = editions == null || editions === 'auto';
   const given = auto ? [] : Array.isArray(editions) ? editions : String(editions).split(/[+,]/);
   if (!auto && given.some(e => e !== 'base' && !EDITION_ORDER.includes(String(e)))) throw err(400, 'invalid');
@@ -643,7 +650,8 @@ function setEdition(key, editions) {
   loaded.clear(); catalogVersion++; // (titles and versions worked out again)
   catalogItems();
   const now = itemsMemo.byKey.get(it.sources[0].key);
-  return { key: now ? now.key : key, edition: now ? now.edition : editionKey(list), editionSet: Boolean(now && now.editionSet) };
+  const mine = now && now.sources.find(x => x.key === it.sources[0].key);
+  return { key: now ? now.key : key, edition: mine ? mine.edition : editionKey(list), editionSet: Boolean(mine && mine.editionSet) };
 }
 function allWorks() { return Object.keys(db.catalogSources).flatMap(id => sourceWorks(id)); }
 // (by key through an index per source: a grid asks for dozens of covers at once)
@@ -741,7 +749,17 @@ function unitItems(works) {
       const members = allowed(g.keys.map(k => byKey.get(k)).filter(Boolean));
       if (!members.length) continue;
       const primary = members.includes(byKey.get(g.primary)) ? byKey.get(g.primary) : members[0];
-      items.push(makeItem(primary, members, gid));
+      // The same work on several sites, but not all in the same version (one site's entry set Colored by hand):
+      // one entry per version, the others shown as the work's other versions (same title, so they're its tabs)
+      const byEd = new Map();
+      for (const m of members) { const e = editionKey(m.editions); if (!byEd.has(e)) byEd.set(e, []); byEd.get(e).push(m); }
+      const main = makeItem(primary, byEd.get(editionKey(primary.editions)), gid);
+      items.push(main);
+      for (const [e, list] of byEd) {
+        if (e === main.edition) continue;
+        const part = makeItem(list[0], list, gid);
+        items.push(Object.assign(part, { key: 'g:' + gid + '~' + e, title: main.title, _titles: [...new Set(part._titles.concat(main.title))] }));
+      }
     } else if (allowed([w]).length) items.push(makeItem(w, [w], null));
   }
   return items;
@@ -786,7 +804,8 @@ function makeItem(primary, members, groupId) {
     cover: Boolean(members.find(m => m.cover)), coverKey: (members.find(m => m.key === primary.key && m.cover) || members.find(m => m.cover) || primary).key,
     summary: primary.summary || (members.find(m => m.summary) || {}).summary || '', authors: [...new Set(members.flatMap(m => m.authors || []))].slice(0, 12), genres,
     status: primary.status || 'unknown', type: primary.type || (members.find(m => m.type) || {}).type || primary.typeFromTitle || (members.find(m => m.typeFromTitle) || {}).typeFromTitle || null, year: primary.year || null,
-    sources: members.map(m => ({ key: m.key, sourceId: m.sourceId, name: (db.catalogSources[m.sourceId] || {}).name || m.sourceId, url: m.url, chapters: m.chapterCount || 0, premium: m.premiumChapters || 0, lastChapter: m.lastChapter || null, partial: Boolean(m.partial) })),
+    sources: members.map(m => ({ key: m.key, sourceId: m.sourceId, name: (db.catalogSources[m.sourceId] || {}).name || m.sourceId, url: m.url,
+      edition: editionKey(m.editions), titleEdition: editionKey(m.titleEditions), editionSet: Boolean(m.editionSet), chapters: m.chapterCount || 0, premium: m.premiumChapters || 0, lastChapter: m.lastChapter || null, partial: Boolean(m.partial) })),
     chapters: Math.max(0, ...members.map(m => m.chapterCount || 0)), lastChapter: members.map(m => m.lastChapter).filter(Boolean).sort((a, b) => parseFloat(b) - parseFloat(a))[0] || null,
     updatedAt: members.map(m => m.lastChapterAt || m.detailAt || m.addedAt || '').sort().pop() || null,
     inLibrary: lib ? { seriesId: lib.seriesId, by: lib.by, title: db.series[lib.seriesId] ? store.seriesMeta(db.series[lib.seriesId]).title : '' } : null,

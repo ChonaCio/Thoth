@@ -89,6 +89,22 @@ const wordFor = s => (/^(?:episode|ep|e)\b/i.test(s) ? 'Episode' : /^(?:issue|is
 // The number at the start of a name, alone or with a chapter word: "44", "Ch. 44", "Chapter 044: …"
 const leadingNumber = (s, n) => new RegExp(`^(?:(?:chapter|chap|ch|c|episode|ep|e|cap(?:[ií]tulo)?|#)\\.?\\s*)?0*${String(n).replace('.', '[.,x]')}(?![\\d.])`, 'i');
 
+// Brackets left without their pair go ("Chapter 12 [FINAL]" leaves "FINAL]" once the separators before the name
+// are taken off; "(Part 1" too); pairs stay ("Escape (Part 1)")
+const PAIRS = { ')': '(', ']': '[', '}': '{', '】': '【', '」': '「', '』': '『' };
+function unbalanced(s) {
+  const opens = Object.values(PAIRS), drop = new Set(), stack = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (opens.includes(c)) stack.push(i);
+    else if (PAIRS[c]) {
+      const j = stack.length ? stack[stack.length - 1] : -1;
+      if (j >= 0 && s[j] === PAIRS[c]) stack.pop(); else drop.add(i);
+    }
+  }
+  stack.forEach(i => drop.add(i));
+  return drop.size ? s.split('').filter((c, i) => !drop.has(i)).join('').replace(/\s+/g, ' ').trim() : s;
+}
 // A chapter's name as read on a site → { name: "Chapter 44 - The End", n: "44", v: "2" | null }.
 //   "Chapter 44 - 44", "Chapter 44 - Ch. 44"          → Chapter 44
 //   "Vol.2 Ch.15 - Escape  3 days ago"                → Chapter 15 - Escape (volume 2)
@@ -122,7 +138,9 @@ function chapterTitle(raw, givenNumber) {
     if (!again) break;
     rest = rest.slice(again[0].length);
   }
-  rest = rest.replace(SEP, '').replace(/\s+/g, ' ').trim();
+  rest = unbalanced(rest.replace(SEP, '')).replace(SEP, '').replace(/\s+/g, ' ').trim();
+  const wrapped = /^([【「『{])([^【「『{}】」』]*)([】」』}])$/.exec(rest); // ("【Final】" → Final, as "[Final]")
+  if (wrapped && PAIRS[wrapped[3]] === wrapped[1]) rest = wrapped[2].trim();
   return { name: `${word} ${number}${rest ? ' - ' + titleCase(rest) : ''}`, n: number, v };
 }
 
