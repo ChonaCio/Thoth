@@ -528,7 +528,15 @@ sites added as **sources**, with its metadata and chapter list.
   asking**, after every crawl: the same MangaDex entry, or the same title *and* an author or another title in
   common (never two works of different kinds). Other likely matches (same title or alternative title) are
   **suggestions**, shown with each work's cover, other titles, authors, source and chapters to compare;
-  *Not the same* hides one. A suggestion that grouped two works or more can be **split into several merges**
+  *Not the same* hides one. The heading counts the suggestions left to decide and their works
+  ("Suggested merges 12 (31)"). Each suggestion shows a **certainty** (most certain first): the same site entry is
+  99%; the same title, a main title among the other's titles, titles in common or titles a letter apart start lower,
+  and an author in common or the same year raise it while different authors, kinds or years lower it (a suggestion
+  is as sure as its weakest work). Filter by certainty (70/80/90/95% or more) and by the number of works in the
+  suggestion (2, 3, 4 or more). **Compare covers** (the *Covers* menu) marks each work *same cover* / *different
+  cover* / *no cover* against the others in its suggestion, the same picture matching even when resized or
+  recompressed by another site; *Same cover only* or *Different covers only* then shows just those suggestions.
+  The comparison runs in your browser on the covers the server already serves. A suggestion that grouped two works or more can be **split into several merges**
   (each work given its merge number, each merge its own main entry; the merges are then kept apart). Picking
   works never redraws the page; what to do is worked out when *Merge* is pressed.
 - **Saved merges tab:** the **merged works** (marked *merged automatically* and why), searchable, where one source's
@@ -835,7 +843,8 @@ a work's page in the catalog (its **Download** box: add it to a job, or start a 
 - Chapters whose files are already in the work's folder (downloaded by another job, copied in by hand, not scanned
   yet) aren't downloaded again; only what's missing is.
 - The catalog marks works that are **in a download job** (next to *In library*). In a job's settings, ticking sites
-  under *Works from these sites* lists their works to add (all of them at once with *Add all shown*).
+  under *Works from these sites* lists their works to add (all of them at once with *Add all shown*). Works
+  already in the job aren't listed again (the list says how many it left out).
 - Each run is **its own process**, like a crawl (it keeps going if the server restarts): it works out what to
   download itself (reading the library and the catalog from disk, read-only), then downloads it. Shown on the
   Processes page (Downloads) and under Processes → Tasks with its log. Storage: `data/downloads/<job>/` (`state.json`: every chapter's state, `run.json`,

@@ -919,8 +919,32 @@ function unifiedChapters(sources) {
 // chapters: 'yes' leaves out the works without chapters (a suggestion needs two that have some), 'no' shows only
 // the suggestions with a work without chapters
 const hasChapters = w => (w.chapterCount || 0) > 0;
-function mergeSuggestions({ limit = 200, source = null, chapters = null } = {}) {
+// How sure it is that two works are the same one, 1–99 (%): the strongest tie between them (the same site entry;
+// the same main title; one's main title among the other's titles; titles in common; titles a letter or two apart),
+// then raised by an author in common or the same year, and lowered by different authors, kinds or years
+function pairCertainty(a, b) {
+  if (siteIds(a).some(id => siteIds(b).includes(id))) return 99;
+  const keys = t => names.matchKeys(t).filter(k => k.length > 2);
+  const mainA = new Set(keys(a.title)), mainB = new Set(keys(b.title));
+  const altA = new Set((a.altTitles || []).flatMap(keys)), altB = new Set((b.altTitles || []).flatMap(keys));
+  const some = (set, other) => [...set].some(k => other.has(k));
+  let s = some(mainA, mainB) ? 80 : some(mainA, altB) || some(mainB, altA) ? 72 : some(altA, altB) ? 60
+    : names.nearNames(names.nameKey(a.title), names.nameKey(b.title)) ? 55 : 35;
+  const pa = new Set((a.authors || []).map(personKey).filter(Boolean)), pb = (b.authors || []).map(personKey).filter(Boolean);
+  if (pa.size && pb.length) s += pb.some(k => pa.has(k)) ? 15 : -15;
+  if (a.type && b.type && a.type !== b.type) s -= 25;
+  if (a.year && b.year) s += Math.abs(a.year - b.year) <= 1 ? 5 : -15;
+  return Math.max(1, Math.min(98, s));
+}
+// A suggestion's certainty: its weakest work (the best tie each work has to another one, the lowest of those)
+function groupCertainty(members) {
+  return Math.min(...members.map((m, i) => Math.max(...members.map((o, j) => (i === j ? 0 : pairCertainty(m, o))))));
+}
+const SIZE_FILTER = { '2': n => n === 2, '3': n => n === 3, '4': n => n >= 4 };
+// certainty: the lowest certainty shown (%); works: '2', '3' or '4' (4 or more) works in the suggestion
+function mergeSuggestions({ limit = 200, source = null, chapters = null, certainty = null, works: size = null } = {}) {
   const works = allWorks();
+  const minSure = Math.max(0, Math.min(99, parseInt(certainty, 10) || 0));
   const dismissed = new Set(db.catalogMerges.dismissed || []);
   const apart = apartSet();
   const grouped = new Set(Object.values(db.catalogMerges.groups).flatMap(g => g.keys));
@@ -974,15 +998,18 @@ function mergeSuggestions({ limit = 200, source = null, chapters = null } = {}) 
     if (source && !members.some(m => m.sourceId === source)) continue;
     // Works an administrator separated aren't suggested together again
     if (members.every((m, i) => members.every((o, j) => i === j || apart.has(pairKey(m.key, o.key)) || (grouped.has(m.key) && grouped.has(o.key))))) continue;
+    if (size && SIZE_FILTER[size] && !SIZE_FILTER[size](members.length)) continue;
+    const sure = groupCertainty(members);
+    if (minSure && sure < minSure) continue;
     const lib = members.map(libraryMatch).find(Boolean);
-    out.push(Object.assign({ key, primary: members.slice().sort((a, b) => (b.chapterCount || 0) - (a.chapterCount || 0))[0].key,
+    out.push(Object.assign({ key, certainty: sure, primary: members.slice().sort((a, b) => (b.chapterCount || 0) - (a.chapterCount || 0))[0].key,
       inLibrary: lib ? { seriesId: lib.seriesId, title: db.series[lib.seriesId] ? store.seriesMeta(db.series[lib.seriesId]).title : '' } : null,
       works: members.map(m => Object.assign(workSummary(m), { merged: grouped.has(m.key) })) },
     why.get(root) || { reason: 'title', detail: {} }));
   }
-  const order = { link: 0, title: 1, similar: 2 };
-  out.sort((a, b) => (order[a.reason] || 0) - (order[b.reason] || 0) || store.collator.compare(a.works[0].title || '', b.works[0].title || ''));
-  return { total: out.length, groups: out.slice(0, limit) };
+  // (most certain first)
+  out.sort((a, b) => b.certainty - a.certainty || store.collator.compare(a.works[0].title || '', b.works[0].title || ''));
+  return { total: out.length, works: out.reduce((n, g) => n + g.works.length, 0), groups: out.slice(0, limit) };
 }
 // Works an administrator separated ("a|b", keys sorted): never merged again automatically
 const pairKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);

@@ -2001,16 +2001,111 @@
   // (by hand or automatically, when it was certain) with a way to split them. Filter: one source's works.
   var catMergeBound = false;
   function catMergeState() {
-    if (!cache.catMerge) cache.catMerge = { data: null, merged: null, sources: null, source: '', chapters: '', loading: false, error: null, choice: {} };
+    if (!cache.catMerge) cache.catMerge = { data: null, merged: null, sources: null, source: '', chapters: '', covers: '', certainty: '', size: '', loading: false, error: null, choice: {} };
     return cache.catMerge;
   }
+  // "Suggested merges 12 (31)": the suggestions left to decide and their works, less the ones the cover filter hides
+  function catSuggHeading() {
+    var st = catMergeState(), d = st.data, n = d.total, w = d.works != null ? d.works : 0;
+    $$('#content .merge-group[data-board="cat"][hidden]').forEach(function (sec) { n--; w -= $$('.merge-row', sec).length; });
+    return t('cat.suggestionsCount', { count: n, works: w });
+  }
+  function drawSuggHeading() { var h = $('#cat-sugg-count'); if (h && catMergeState().data) h.textContent = catSuggHeading(); }
+  // A suggestion decided (merged, or not the same): out of the list and the count
+  function catSuggDone(key) {
+    var d = catMergeState().data, g = d.groups.filter(function (x) { return x.key === key; })[0];
+    d.groups = d.groups.filter(function (x) { return x.key !== key; });
+    d.total = Math.max(0, d.total - 1);
+    if (g && d.works != null) d.works = Math.max(0, d.works - g.works.length);
+  }
+  // Comparing the covers of a suggestion's works: each cover reduced in the browser to a 64-bit fingerprint
+  // (a difference hash over 9×8 averaged cells), so the same picture matches across sites even when resized or
+  // recompressed. Two covers are the same within COVER_NEAR differing bits. null: no cover, or a plain one
+  var COVER_NEAR = 10, coverPrints = {}, coverQueue = [], coverBusy = 0;
+  function coverPrint(key) {
+    if (!coverPrints[key]) coverPrints[key] = { done: false, bits: null, wait: [] };
+    var p = coverPrints[key];
+    if (!p.queued) { p.queued = true; coverQueue.push(key); coverNext(); }
+    return p;
+  }
+  function coverNext() {
+    while (coverBusy < 4 && coverQueue.length) {
+      var key = coverQueue.shift();
+      coverBusy++;
+      coverHash(catCover(key), function (k) {
+        return function (bits) { var p = coverPrints[k]; p.done = true; p.bits = bits; coverBusy--; coverNext(); drawCoverCompareSoon(); };
+      }(key));
+    }
+  }
+  function coverHash(url, done) {
+    var img = new Image();
+    img.onload = function () {
+      try {
+        // (drawn to 72×64 first and averaged by hand: drawn straight to 9×8 a large picture is sampled, not averaged)
+        var c = document.createElement('canvas'); c.width = 72; c.height = 64;
+        var g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+        g.drawImage(img, 0, 0, 72, 64);
+        var px = g.getImageData(0, 0, 72, 64).data, cells = [], i, x, y, r, col;
+        for (r = 0; r < 8; r++) for (col = 0; col < 9; col++) {
+          var sum = 0;
+          for (y = r * 8; y < r * 8 + 8; y++) for (x = col * 8; x < col * 8 + 8; x++) { i = (y * 72 + x) * 4; sum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114; }
+          cells.push(sum / 64);
+        }
+        var min = Math.min.apply(null, cells), max = Math.max.apply(null, cells);
+        if (max - min < 8) return done(null); // (one plain colour: a placeholder, it would match every other one)
+        var bits = '';
+        for (r = 0; r < 8; r++) for (col = 0; col < 8; col++) bits += cells[r * 9 + col] < cells[r * 9 + col + 1] ? '1' : '0';
+        done(bits);
+      } catch (e) { done(null); }
+    };
+    img.onerror = function () { done(null); };
+    img.src = url;
+  }
+  function coverDistance(a, b) { var d = 0; for (var i = 0; i < 64; i++) if (a.charAt(i) !== b.charAt(i)) d++; return d; }
+  // Marks each work of the suggestions shown (same cover as another work of the suggestion / different / none),
+  // and with a filter shows only the suggestions with (or without) a shared cover
+  function drawCoverCompare() {
+    var st = catMergeState(), r = A().parseRoute();
+    if (!st.covers || r.name !== 'catalog' || r.param !== 'merge') return;
+    var total = 0, done = 0, same = 0;
+    $$('#content .merge-group[data-board="cat"]').forEach(function (sec) {
+      var rows = $$('.merge-row', sec), prints = rows.map(function (row) { total++; var p = coverPrint(row.dataset.id); if (p.done) done++; return p; });
+      var ready = prints.every(function (p) { return p.done; }), shared = false;
+      rows.forEach(function (row, i) {
+        var p = prints[i], what = $('.merge-row__what', row), badge = $('.cover-cmp', row), kind = '';
+        if (p.done) {
+          if (!p.bits) kind = 'none';
+          else {
+            var match = prints.some(function (o, j) { return j !== i && o.bits && coverDistance(p.bits, o.bits) <= COVER_NEAR; });
+            var others = prints.some(function (o, j) { return j !== i && o.bits; });
+            if (match) { kind = 'same'; shared = true; } else if (others) kind = 'diff';
+          }
+        }
+        if (!what) return;
+        if (!badge) { what.querySelector('a').insertAdjacentHTML('afterend', ' <span class="badge cover-cmp"></span>'); badge = $('.cover-cmp', row); }
+        badge.className = 'badge cover-cmp' + (kind === 'same' ? ' badge--ok' : kind === 'diff' ? ' badge--warn' : '');
+        badge.textContent = kind ? t(kind === 'same' ? 'cat.coverSame' : kind === 'diff' ? 'cat.coverDiff' : 'cat.coverNone') : t('cat.coverComparing');
+      });
+      if (shared) same++;
+      // (a suggestion still being compared stays shown)
+      sec.hidden = ready && (st.covers === 'same' ? !shared : st.covers === 'diff' ? shared : false);
+    });
+    drawSuggHeading();
+    var note = $('#cat-covers-note');
+    if (note) note.textContent = done < total ? t('cat.coversProgress', { done: done, total: total }) : t('cat.coversSummary', { count: same });
+  }
+  var coverFrame = 0;
+  function drawCoverCompareSoon() { if (!coverFrame) coverFrame = requestAnimationFrame(function () { coverFrame = 0; drawCoverCompare(); }); }
   function loadCatMerge() {
     var st = catMergeState();
     st.loading = true; st.error = null;
     if (isCatalogRoute()) A().renderPage();
     var qp = {}; if (st.source) qp.source = st.source; if (st.chapters) qp.chapters = st.chapters;
     var qs = st.source || st.chapters ? '?' + Store.qs(qp) : '';
-    return Promise.all([api('GET', '/api/catalog/merge-suggestions' + qs), api('GET', '/api/catalog/merged' + qs), st.sources ? Promise.resolve(null) : api('GET', '/api/catalog/facets'),
+    // (suggestions only: how certain, how many works)
+    var sp = Object.assign({}, qp); if (st.certainty) sp.certainty = st.certainty; if (st.size) sp.works = st.size;
+    var sqs = Object.keys(sp).length ? '?' + Store.qs(sp) : '';
+    return Promise.all([api('GET', '/api/catalog/merge-suggestions' + sqs), api('GET', '/api/catalog/merged' + qs), st.sources ? Promise.resolve(null) : api('GET', '/api/catalog/facets'),
       api('GET', '/api/catalog/title-cleanup').then(null, function () { return null; }), api('GET', '/api/catalog/corrections').then(null, function () { return null; })]).then(function (r) {
       st.data = r[0]; st.merged = r[1]; if (r[2]) st.sources = r[2].sources; if (r[3]) st.cleanup = r[3]; st.corrections = r[4]; st.choice = {};
       r[0].groups.forEach(function (g) { var inc = {}; g.works.forEach(function (w) { inc[w.key] = true; }); st.choice[g.key] = { primary: g.primary, include: inc }; });
@@ -2047,6 +2142,21 @@
         '<button class="btn btn--primary btn--pill" data-lib="cat-merge-check"' + (st.loading ? ' disabled' : '') + '>' + icon('search') + esc(t('files.findDuplicates')) + '</button>' +
         '<button class="btn btn--outline btn--pill" data-lib="cat-merge-auto"' + (st.loading ? ' disabled' : '') + ' title="' + esc(t('cat.autoMergeHelp')) + '">' + icon('collections') + esc(t('cat.autoMerge')) + '</button>' +
         '<a class="btn btn--text btn--small" href="#catalog/merged">' + icon('done_all') + esc(t('cat.savedLink', { count: st.merged ? st.merged.total : '…' })) + '</a>' +
+      '</div><div class="toolbar__group">' +
+        '<select class="select select--compact" data-lib-change="cat-merge-covers" aria-label="' + esc(t('cat.coversLabel')) + '" title="' + esc(t('cat.coversHelp')) + '">' +
+          [['', 'cat.coversOff'], ['show', 'cat.coversShow'], ['same', 'cat.coversSame'], ['diff', 'cat.coversDiff']].map(function (o) {
+            return '<option value="' + o[0] + '"' + (o[0] === st.covers ? ' selected' : '') + '>' + esc(t(o[1])) + '</option>';
+          }).join('') + '</select>' +
+        (st.covers ? '<span class="muted small" id="cat-covers-note" role="status"></span>' : '') +
+      '</div><div class="toolbar__group">' +
+        '<select class="select select--compact" data-lib-change="cat-merge-certainty" aria-label="' + esc(t('cat.certaintyLabel')) + '" title="' + esc(t('cat.certaintyHelp')) + '">' +
+          [['', t('cat.certaintyAny')]].concat(['70', '80', '90', '95'].map(function (v) { return [v, t('cat.certaintyMin', { n: v })]; })).map(function (o) {
+            return '<option value="' + o[0] + '"' + (o[0] === st.certainty ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+          }).join('') + '</select>' +
+        '<select class="select select--compact" data-lib-change="cat-merge-size" aria-label="' + esc(t('cat.sizeLabel')) + '">' +
+          [['', t('cat.sizeAny')], ['2', t('cat.sizeN', { count: 2 })], ['3', t('cat.sizeN', { count: 3 })], ['4', t('cat.sizeMore', { count: 4 })]].map(function (o) {
+            return '<option value="' + o[0] + '"' + (o[0] === st.size ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+          }).join('') + '</select>' +
       '</div></div>';
     // Text that's never part of a title (a site's tag, "Exclusive"…): removed from every catalog title, so the same
     // work on different sites gets the same title and can be merged
@@ -2058,9 +2168,11 @@
         '<span class="muted small">' + esc(t('cat.cleanupAffected', { count: cl.affected })) + '</span></div></details>';
     if (st.error) return head + errorBanner(st.error);
     if (st.loading || !st.data) return head + spinner;
-    var suggestions = st.data.groups.length ? '<h2 class="section-title">' + esc(t('files.suggestions', { count: st.data.total })) + '</h2>' + st.data.groups.map(function (g) {
+    var suggestions = st.data.groups.length ? '<h2 class="section-title" id="cat-sugg-count">' + esc(t('cat.suggestionsCount', { count: st.data.total, works: st.data.works || 0 })) + '</h2>' + st.data.groups.map(function (g) {
+      var sure = g.certainty != null ? g.certainty : null;
       return '<section class="card card--wide merge-group" data-key="' + esc(g.key) + '" data-board="cat">' +
         '<p class="merge-group__why">' + icon('dataset') + '<span>' + esc(mergeWhyText(g)) + '</span>' +
+          (sure != null ? ' <span class="badge ' + (sure >= 90 ? 'badge--ok' : sure >= 70 ? '' : 'badge--warn') + '" title="' + esc(t('cat.certaintyHelp')) + '">' + esc(t('cat.certainty', { n: sure })) + '</span>' : '') +
           (g.inLibrary ? ' <a class="badge badge--ok" href="#series/' + g.inLibrary.seriesId + '">' + esc(t('cat.inLibrary')) + '</a>' : '') + '</p>' +
         '<ul class="merge-list">' + g.works.map(function (w) {
           return boardRow(g.key, w.key, { count: g.works.length, keep: w.key === g.primary, include: true, keepLabel: t('cat.primary'), keepTitle: t('cat.primaryTitle'), html: mergeWorkHtml(w) });
@@ -2069,7 +2181,7 @@
           boardSplitButton() +
           '<button class="btn btn--text" data-lib="cat-merge-dismiss" data-key="' + esc(g.key) + '">' + esc(t('files.notSame')) + '</button></div>' +
       '</section>';
-    }).join('') : emptyState('check', t('files.noSuggestionsTitle'), t('cat.noSuggestions'));
+    }).join('') : emptyState('check', t('files.noSuggestionsTitle'), t(st.certainty || st.size ? 'cat.noSuggestionsFiltered' : 'cat.noSuggestions'));
     return head + suggestions;
   }
   // Saved merges: the works merged (by hand or automatically) with Split / Separate, a search over them, and the
@@ -3618,6 +3730,7 @@
       if (route.param === 'files') return catalogFilesMount(el);
       if (route.param !== 'merge' && route.param !== 'merged') return;
       bindBoards();
+      drawCoverCompare();
       // (bound once: a listener added at every drawing of the page would run once per drawing so far)
       if (catMergeBound) return;
       catMergeBound = true;
@@ -3627,6 +3740,9 @@
         if (!mergeTab()) return;
         if (tg.dataset.libChange === 'cat-merge-source') { st.source = tg.value; return loadCatMerge(); }
         if (tg.dataset.libChange === 'cat-merge-chapters') { st.chapters = tg.value; return loadCatMerge(); }
+        if (tg.dataset.libChange === 'cat-merge-covers') { st.covers = tg.value; return A().renderPage(); }
+        if (tg.dataset.libChange === 'cat-merge-certainty') { st.certainty = tg.value; return loadCatMerge(); }
+        if (tg.dataset.libChange === 'cat-merge-size') { st.size = tg.value; return loadCatMerge(); }
       });
       // Saved merges: the search filters what's loaded (drawn again after a pause, the cursor kept)
       var qTimer = null;
@@ -5141,7 +5257,7 @@
         btn.disabled = true;
         return api('POST', '/api/catalog/merge-plan', { merges: cplan.map(function (x) { return { keys: x.ids, primary: x.keep }; }) }).then(function () {
           A().toast(t(cplan.length > 1 ? 'cat.mergesDone' : 'common.saved', { count: cplan.length }));
-          cm.data.groups = cm.data.groups.filter(function (g) { return g.key !== gk; }); cm.data.total--;
+          catSuggDone(gk);
           cache.catalog = null;
           A().renderPage();
           // (Saved merges: the new ones there too)
@@ -5149,9 +5265,9 @@
         }, function (e) { btn.disabled = false; fail(e); });
       }
       case 'cat-merge-dismiss': {
-        var cd = catMergeState(), dk = btn.dataset.key;
+        var dk = btn.dataset.key;
         return api('POST', '/api/catalog/merge-suggestions/dismiss', { key: dk }).then(function () {
-          cd.data.groups = cd.data.groups.filter(function (g) { return g.key !== dk; }); cd.data.total--; A().renderPage();
+          catSuggDone(dk); A().renderPage();
         }, fail);
       }
       case 'cat-src-add': return openSourceWizard(null);

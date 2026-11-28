@@ -932,7 +932,7 @@ async function handle(ctx) {
     // Text never part of a title (removed from every catalog title, for merging): one per line
     if (p === '/api/catalog/title-cleanup' && method === 'GET') return send(200, catalog.titleCleanup());
     if (p === '/api/catalog/title-cleanup' && method === 'PUT') return send(200, catalog.setTitleCleanup(body.remove));
-    if (p === '/api/catalog/merge-suggestions' && method === 'GET') return send(200, catalog.mergeSuggestions({ source: q.get('source') || null, chapters: q.get('chapters') || null }));
+    if (p === '/api/catalog/merge-suggestions' && method === 'GET') return send(200, catalog.mergeSuggestions({ source: q.get('source') || null, chapters: q.get('chapters') || null, certainty: q.get('certainty') || null, works: q.get('works') || null }));
     // Manual corrections (kept apart, "not the same") and undoing them
     if (p === '/api/catalog/corrections' && method === 'GET') return send(200, catalog.corrections());
     if (p === '/api/catalog/corrections/apart' && method === 'DELETE') { catalog.undoApart(String(q.get('pair') || '')); return send(200, { ok: true }); }

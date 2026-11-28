@@ -850,6 +850,8 @@ body.is-reading { overflow: hidden; }
 .files-dup { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 4px 0 2px 30px; }
 .ren-row { flex-wrap: wrap; }
 .merge-group, .merge-manual { margin-bottom: 16px; }
+.merge-group[hidden] { display: none; } /* (left out by the cover filter) */
+.cover-cmp { white-space: nowrap; }
 .merge-manual .search-field { flex: none; width: 100%; }
 .merge-group__why { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-weight: 500; }
 .merge-group__why .icon svg { width: 18px; height: 18px; fill: var(--primary); }

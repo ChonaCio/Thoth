@@ -447,6 +447,16 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     ok(sYes.every(x => x.works.every(w => w.chapters > 0)) && sNo.every(x => x.works.some(w => !w.chapters)) && sYes.some(x => x.key === g.key) === allCh && sNo.some(x => x.key === g.key) === !allCh,
       `merge suggestions filtered by chapters (with: ${sYes.length}, with a work without: ${sNo.length})`);
   }
+  {
+    // Certainty (1–99, most certain first), the works counted, and the filters by certainty and by number of works
+    ok(sug.groups.every(x => x.certainty >= 1 && x.certainty <= 99) && sug.groups.every((x, i) => !i || sug.groups[i - 1].certainty >= x.certainty) && g.certainty >= 80,
+      `every suggestion has a certainty, most certain first (“Blue Moon”: ${g.certainty}%)`);
+    ok(sug.works === sug.groups.reduce((n, x) => n + x.works.length, 0), `the suggestions' works are counted (${sug.total} suggestions, ${sug.works} works)`);
+    const hi = (await call('GET', `/api/catalog/merge-suggestions?certainty=${g.certainty + 1}`)).data, lo = (await call('GET', `/api/catalog/merge-suggestions?certainty=${g.certainty}`)).data;
+    ok(!hi.groups.some(x => x.key === g.key) && lo.groups.some(x => x.key === g.key) && hi.groups.every(x => x.certainty > g.certainty), 'filtered by certainty (that much or more)');
+    const two = (await call('GET', '/api/catalog/merge-suggestions?works=2')).data, four = (await call('GET', '/api/catalog/merge-suggestions?works=4')).data;
+    ok(two.groups.every(x => x.works.length === 2) && two.groups.some(x => x.key === g.key) && four.groups.every(x => x.works.length >= 4) && !four.groups.some(x => x.key === g.key), 'filtered by the number of works');
+  }
   const mg = (await call('POST', '/api/catalog/merge', { keys: g.works.map(w => w.key), primary: blue.key })).data;
   cat = (await call('GET', '/api/catalog?q=blue%20moon')).data;
   ok(cat.total === 1 && cat.items[0].sources.length === 2 && cat.items[0].chapters === 4, 'merged: one catalog entry with both sources');

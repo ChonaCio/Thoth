@@ -216,6 +216,10 @@
     ed.added.forEach(function (w) { keys[w.key] = true; });
     return keys;
   }
+  // A catalog work already in the job: by its key, any of its sites' works, or any of its versions
+  function inJobItem(it, have) {
+    return Boolean(have[it.key] || it.sources.some(function (x) { return have[x.key]; }) || (it.versions || []).some(function (v) { return have[v.key]; }));
+  }
   function worksRows() {
     var ed = st.ed, j = ed.job;
     var manual = currentOrder() === 'manual';
@@ -248,17 +252,18 @@
     if (s.loading && !s.items) return '<li>' + spinner + '</li>';
     if (!s.items) return '<li class="muted small dl-empty">' + esc(t('dl.browseHint')) + '</li>';
     if (!s.items.length) return '<li class="muted small dl-empty">' + esc(t('lib.noMatch')) + '</li>';
+    // (works already in the job, saved or just added, aren't offered: left out of the list, and counted)
     var have = inJobKeys();
-    var head = '<li class="dl-browse-head"><span class="muted small">' + esc(t(s.sites ? 'dl.browseCount' : 'dl.searchCount', { count: s.total })) + '</span>' +
-      '<button type="button" class="btn btn--text btn--small" data-dl="add-shown">' + icon('add') + esc(t('dl.addShown', { count: s.items.length })) + '</button></li>';
+    var shown = s.items.filter(function (it) { return !inJobItem(it, have); });
+    var hidden = s.items.length - shown.length;
+    var head = '<li class="dl-browse-head"><span class="muted small">' + esc(t(s.sites ? 'dl.browseCount' : 'dl.searchCount', { count: s.total }) + (hidden ? ' · ' + t('dl.inJobHidden', { count: hidden }) : '')) + '</span>' +
+      (shown.length ? '<button type="button" class="btn btn--text btn--small" data-dl="add-shown">' + icon('add') + esc(t('dl.addShown', { count: shown.length })) + '</button>' : '') + '</li>';
     var more = s.items.length < s.total ? '<li class="dl-browse-more"><button type="button" class="btn btn--outline btn--small" data-dl="browse-more"' + (s.loading ? ' disabled' : '') + '>' + esc(t('lib.loadMore')) + '</button></li>' : '';
-    return head + s.items.map(function (it) {
-      var inJob = have[it.key] || it.sources.some(function (x) { return have[x.key]; });
+    return head + (shown.length ? '' : '<li class="muted small dl-empty">' + esc(t('dl.allInJob')) + '</li>') + shown.map(function (it) {
       return '<li class="dl-work">' + thumb(it.cover ? it.coverKey : null) + '<div class="dl-work__body"><strong>' + esc(it.title) + '</strong>' +
           (it.inLibrary ? ' <span class="badge badge--success">' + icon('check') + esc(t('cat.inLibrary')) + '</span>' : '') +
           '<p class="muted small">' + esc([it.sources.map(function (x) { return x.name; }).join(', '), it.chapters ? t('cat.chapters', { count: it.chapters }) : ''].filter(Boolean).join(' · ')) + '</p></div>' +
-        (inJob ? '<span class="muted small">' + icon('check') + esc(t('dl.inJob')) + '</span>'
-          : '<button type="button" class="btn btn--outline btn--small" data-dl="add" data-key="' + esc(it.key) + '" data-title="' + esc(it.title) + '" data-cover="' + esc(it.cover ? it.coverKey : '') + '">' + icon('add') + esc(t('common.add')) + '</button>') + '</li>';
+        '<button type="button" class="btn btn--outline btn--small" data-dl="add" data-key="' + esc(it.key) + '" data-title="' + esc(it.title) + '" data-cover="' + esc(it.cover ? it.coverKey : '') + '">' + icon('add') + esc(t('common.add')) + '</button></li>';
     }).join('') + more;
   }
   function currentOrder() { var o = $('#dl-order'); return o ? o.value : st.ed.job.workOrder; }
@@ -437,7 +442,7 @@
       if (act === 'browse-more') { b.disabled = true; return browse(false); }
       if (act === 'add-shown') {
         var have = inJobKeys();
-        (st.ed.search.items || []).forEach(function (it) { if (!have[it.key] && !it.sources.some(function (x) { return have[x.key]; })) { st.ed.added.push({ key: it.key, title: it.title, cover: it.cover ? it.coverKey : null }); delete st.ed.removed[it.key]; } });
+        (st.ed.search.items || []).forEach(function (it) { if (!inJobItem(it, have)) { st.ed.added.push({ key: it.key, title: it.title, cover: it.cover ? it.coverKey : null }); delete st.ed.removed[it.key]; } });
         drawWorks(); return;
       }
       if (act === 'unadd') { st.ed.added = st.ed.added.filter(function (w) { return w.key !== b.dataset.key; }); drawWorks(); return; }
