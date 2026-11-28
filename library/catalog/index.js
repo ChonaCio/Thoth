@@ -719,8 +719,12 @@ function catalogItems() {
     const taken = new Map(), rest = [];
     for (const u of group) { if (taken.has(u.edition)) rest.push([u]); else taken.set(u.edition, u); }
     for (const list of [[...taken.values()], ...rest]) {
-      const versions = list.map(u => ({ key: u.key, edition: u.edition, editions: u.editions, chapters: u.chapters, sources: u.sources.map(x => x.name) }));
-      for (const u of list) { u.versions = versions; byKey.set(u.key, u); }
+      // (a merged work whose sites are in several versions: a tab per version; its main version's tab is the whole
+      // work, `unitKey` its part with only that version's sites, for downloads)
+      const versions = list.flatMap(u => (u._parts ? u._parts.map(p => ({ key: p.edition === u.edition ? u.key : p.key, unitKey: p.key, edition: p.edition, editions: p.editions, chapters: p.chapters, sources: p.sources.map(x => x.name) }))
+        : [{ key: u.key, edition: u.edition, editions: u.editions, chapters: u.chapters, sources: u.sources.map(x => x.name) }]))
+        .sort((a, b) => editionRank(a.edition) - editionRank(b.edition));
+      for (const u of list) { u.versions = versions; byKey.set(u.key, u); for (const p of u._parts || []) { p.versions = versions; byKey.set(p.key, p); } }
       const main = list[0];
       // The work as listed: its main version, found by any version's titles and sources
       main._text = null;
@@ -749,21 +753,23 @@ function unitItems(works) {
       const members = allowed(g.keys.map(k => byKey.get(k)).filter(Boolean));
       if (!members.length) continue;
       const primary = members.includes(byKey.get(g.primary)) ? byKey.get(g.primary) : members[0];
-      // The same work on several sites, one site's entry set to another version by hand (it's Colored, its title
-      // says nothing): one entry per version, shown as the work's version tabs (same title). Only versions set by
-      // hand split a merge: works merged by hand or automatically stay one work whatever their titles say, as
-      // before (their version is the main work's title's; the main work set by hand splits off the same way)
-      const titleEd = editionKey(primary.titleEditions), byEd = new Map();
-      for (const m of members) { const e = m.editionSet ? editionKey(m.editions) : titleEd; if (!byEd.has(e)) byEd.set(e, []); byEd.get(e).push(m); }
-      const mainEd = editionKey(primary.editions);
-      // (a part's members take its version: a merged work's entries whose titles say otherwise follow it)
-      const asPart = (list, e) => list.map(m => (editionKey(m.editions) === e ? m : Object.assign(Object.create(m), { editions: e === 'base' ? [] : e.split('+') })));
-      const main = makeItem(primary, asPart(byEd.get(mainEd), mainEd), gid);
+      // A merged work stays one work with all its sites, whatever their versions. Each site's version: the one set
+      // by hand, else the main work's title's (works merged whose titles say otherwise follow it). When the sites
+      // are in several versions (one site's entry set Colored by hand), each version also gets a part of its own
+      // (`_parts`: the work's version tabs, and what a download job takes for that version: only its sites)
+      const titleEd = editionKey(primary.titleEditions);
+      const edOf = m => (m.editionSet ? editionKey(m.editions) : titleEd);
+      const asEd = (m, e) => (editionKey(m.editions) === e ? m : Object.assign(Object.create(m), { editions: e === 'base' ? [] : e.split('+') }));
+      const all = members.map(m => asEd(m, edOf(m)));
+      const main = makeItem(all[members.indexOf(primary)], all, gid);
       items.push(main);
-      for (const [e, list] of byEd) {
-        if (e === main.edition) continue;
-        const same = asPart(list, e), part = makeItem(same[0], same, gid);
-        items.push(Object.assign(part, { key: 'g:' + gid + '~' + e, title: main.title, _titles: [...new Set(part._titles.concat(main.title))] }));
+      const byEd = new Map();
+      for (const m of all) { const e = editionKey(m.editions); if (!byEd.has(e)) byEd.set(e, []); byEd.get(e).push(m); }
+      if (byEd.size > 1) {
+        main._parts = [...byEd].map(([e, list]) => {
+          const part = makeItem(list[0], list, gid);
+          return Object.assign(part, { key: 'g:' + gid + '~' + e, title: main.title, _part: true });
+        });
       }
     } else if (allowed([w]).length) items.push(makeItem(w, [w], null));
   }
@@ -809,7 +815,7 @@ function makeItem(primary, members, groupId) {
     // (every title of every site, for searching: the altTitles shown are cut to 20, MangaDex works have more)
     _titles: [...new Set(members.flatMap(m => [m.title, m.rawTitle].concat(m.altTitles || [], m.rawAltTitles || [])).filter(Boolean))],
     key: groupId ? 'g:' + groupId : primary.key, groupId, primaryKey: primary.key, title, altTitles: [...new Set(members.flatMap(m => [m.title].concat(m.altTitles || [])).filter(t => t && t !== title))].slice(0, 20),
-    editions: primary.editions || [], edition: editionKey(primary.editions), editionSet: members.some(m => m.editionSet), titleEdition: editionKey(primary.titleEditions),
+    editions: primary.editions || [], edition: editionKey(primary.editions), editionSet: Boolean(primary.editionSet), titleEdition: editionKey(primary.titleEditions),
     cover: Boolean(members.find(m => m.cover)), coverKey: (members.find(m => m.key === primary.key && m.cover) || members.find(m => m.cover) || primary).key,
     summary: primary.summary || (members.find(m => m.summary) || {}).summary || '', authors: [...new Set(members.flatMap(m => m.authors || []))].slice(0, 12), genres,
     status: primary.status || 'unknown', type: primary.type || (members.find(m => m.type) || {}).type || primary.typeFromTitle || (members.find(m => m.typeFromTitle) || {}).typeFromTitle || null, year: primary.year || null,
@@ -877,7 +883,7 @@ function list(q) {
   const offset = Math.max(0, Number(q.offset) || 0), limit = Math.min(200, Math.max(1, Number(q.limit) || 60));
   return { total: items.length, offset, items: items.slice(offset, offset + limit).map(publicItem) };
 }
-const publicItem = it => { const o = Object.assign({}, it); delete o._text; delete o._loose; delete o._titles; delete o._allTitles; delete o._allSources; return o; };
+const publicItem = it => { const o = Object.assign({}, it); delete o._parts; delete o._part; delete o._text; delete o._loose; delete o._titles; delete o._allTitles; delete o._allSources; return o; };
 const countBy = (items, fn) => { const m = new Map(); for (const it of items) { const v = fn(it); if (v) m.set(v, (m.get(v) || 0) + 1); } return [...m].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count); };
 // The filtered list as a file: CSV (one link column per source) or JSON (everything, with each source's latest chapter)
 function exportList(q, format) {

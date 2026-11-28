@@ -1979,7 +1979,9 @@
     var chapterTabs = '<nav class="tabs cat-ch-tabs" role="tablist" aria-label="' + esc(t('cat.chaptersTabs')) + '">' +
       '<button type="button" role="tab" class="tab' + (tab === 'all' ? ' is-active' : '') + '" aria-selected="' + (tab === 'all') + '" data-lib="cat-ch-tab" data-id="all" data-work="' + esc(key) + '">' + icon('list') + esc(t('cat.allChapters')) + '<span class="tab__count">' + (w.allChapters || []).length + '</span></button>' +
       w.sources.map(function (s) {
-        return '<button type="button" role="tab" class="tab' + (tab === s.key ? ' is-active' : '') + '" aria-selected="' + (tab === s.key) + '" data-lib="cat-ch-tab" data-id="' + esc(s.key) + '" data-work="' + esc(key) + '">' + sourceIconHtml(s.sourceId, 'src-icon--xs') + esc(s.name) + '<span class="tab__count">' + s.chapterList.length + '</span></button>';
+        return '<button type="button" role="tab" class="tab' + (tab === s.key ? ' is-active' : '') + '" aria-selected="' + (tab === s.key) + '" data-lib="cat-ch-tab" data-id="' + esc(s.key) + '" data-work="' + esc(key) + '">' + sourceIconHtml(s.sourceId, 'src-icon--xs') + esc(s.name) +
+          // (a merged work whose sites are in different versions: each site's)
+          (s.edition && s.edition !== (w.edition || 'base') ? ' ' + s.edition.split('+').map(function (e) { return editionTag(e, true); }).join(' ') : '') + '<span class="tab__count">' + s.chapterList.length + '</span></button>';
       }).join('') + '</nav>';
     var unified = function () {
       var list = w.allChapters || [], all = d.showAll && d.showAll.all, rows = all ? list : list.slice(0, 100);

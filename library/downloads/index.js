@@ -198,7 +198,8 @@ function versionsOf(job, it) {
   for (const v of vs) {
     const parts = String(v.edition || 'base').split('+');
     if (!job.versions.some(x => x === v.edition || (x !== 'base' && parts.includes(x)))) continue;
-    const unit = catalog.itemByKey(v.key);
+    // (a merged work with sites in several versions: that version's sites only)
+    const unit = catalog.itemByKey(v.unitKey || v.key);
     if (unit) out.push({ edition: v.edition || 'base', item: unit });
   }
   return out;

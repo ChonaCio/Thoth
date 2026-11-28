@@ -487,12 +487,21 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   ok((await call('PUT', '/api/catalog/work/edition', { key: det.key, editions: ['colored'], source: 'nope:1' })).status === 400, 'only a site of the work');
   const oneEd = (await call('PUT', '/api/catalog/work/edition', { key: det.key, editions: ['colored'], source: otherSrc.key })).data;
   const mainNow = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(det.key)}`)).data.work;
-  const colNow = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(oneEd.key)}`)).data.work;
-  ok(oneEd.edition === 'colored' && oneEd.key === det.key + '~colored' && mainNow.sources.length === 1 && mainNow.edition === 'base' && colNow.sources[0].key === otherSrc.key &&
-    colNow.groupId === mg.groupId && colNow.title === mainNow.title && mainNow.versions.map(v => v.edition).join() === 'base,colored' && (await call('GET', '/api/catalog?q=blue%20moon')).data.total === 1,
-    `one site's entry set Colored: still one merged work, its sites in two versions (${mainNow.versions.map(v => v.edition + ':' + v.sources.join('+')).join(', ')})`);
-  await call('PUT', '/api/catalog/work/edition', { key: oneEd.key, editions: 'auto', source: otherSrc.key });
-  ok((await call('GET', `/api/catalog/work?key=${encodeURIComponent(det.key)}`)).data.work.sources.length === 2, 'back to the title\'s version: one version again');
+  const colKeyV = mainNow.versions.find(v => v.edition === 'colored').key;
+  const colNow = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(colKeyV)}`)).data.work;
+  const blueList = (await call('GET', '/api/catalog?q=blue%20moon')).data;
+  ok(oneEd.edition === 'colored' && oneEd.key === det.key && mainNow.sources.length === 2 && mainNow.edition === 'base' && mainNow.sources.find(s => s.key === otherSrc.key).edition === 'colored' &&
+    colNow.sources.length === 1 && colNow.sources[0].key === otherSrc.key && colNow.groupId === mg.groupId && colNow.title === mainNow.title &&
+    mainNow.versions.map(v => v.edition).join() === 'base,colored' && mainNow.versions[0].key === det.key && mainNow.versions[0].sources.length === 1 &&
+    blueList.total === 1 && blueList.items[0].sources.length === 2 && !('_parts' in blueList.items[0]),
+    `one site's entry set Colored: still one merged work with both sites, a tab per version (${mainNow.versions.map(v => v.edition + ':' + v.sources.join('+')).join(', ')})`);
+  // Merged again by hand: still one work with both sites (and a version tab each)
+  const again = (await call('POST', '/api/catalog/merge', { keys: det.sources.map(s => s.key), primary: det.primaryKey })).data;
+  ok(again.item && again.item.sources.length === 2 && (await call('GET', '/api/catalog?q=blue%20moon')).data.total === 1, 'merging it again keeps both sites in one work');
+  mg.groupId = again.groupId;
+  await call('PUT', '/api/catalog/work/edition', { key: again.item.key, editions: 'auto', source: otherSrc.key });
+  const backWork = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(again.item.key)}`)).data.work;
+  ok(backWork.sources.length === 2 && backWork.versions.length === 1, 'back to the title\'s version: one version again');
   await call('DELETE', `/api/catalog/merge/${mg.groupId}`);
   ok((await call('GET', '/api/catalog?q=blue%20moon')).data.total === 2, 'separating them again');
   // The title of the work chosen as the main one is the merged work's (whichever reads more like English)
