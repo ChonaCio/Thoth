@@ -749,15 +749,20 @@ function unitItems(works) {
       const members = allowed(g.keys.map(k => byKey.get(k)).filter(Boolean));
       if (!members.length) continue;
       const primary = members.includes(byKey.get(g.primary)) ? byKey.get(g.primary) : members[0];
-      // The same work on several sites, but not all in the same version (one site's entry set Colored by hand):
-      // one entry per version, the others shown as the work's other versions (same title, so they're its tabs)
-      const byEd = new Map();
-      for (const m of members) { const e = editionKey(m.editions); if (!byEd.has(e)) byEd.set(e, []); byEd.get(e).push(m); }
-      const main = makeItem(primary, byEd.get(editionKey(primary.editions)), gid);
+      // The same work on several sites, one site's entry set to another version by hand (it's Colored, its title
+      // says nothing): one entry per version, shown as the work's version tabs (same title). Only versions set by
+      // hand split a merge: works merged by hand or automatically stay one work whatever their titles say, as
+      // before (their version is the main work's title's; the main work set by hand splits off the same way)
+      const titleEd = editionKey(primary.titleEditions), byEd = new Map();
+      for (const m of members) { const e = m.editionSet ? editionKey(m.editions) : titleEd; if (!byEd.has(e)) byEd.set(e, []); byEd.get(e).push(m); }
+      const mainEd = editionKey(primary.editions);
+      // (a part's members take its version: a merged work's entries whose titles say otherwise follow it)
+      const asPart = (list, e) => list.map(m => (editionKey(m.editions) === e ? m : Object.assign(Object.create(m), { editions: e === 'base' ? [] : e.split('+') })));
+      const main = makeItem(primary, asPart(byEd.get(mainEd), mainEd), gid);
       items.push(main);
       for (const [e, list] of byEd) {
         if (e === main.edition) continue;
-        const part = makeItem(list[0], list, gid);
+        const same = asPart(list, e), part = makeItem(same[0], same, gid);
         items.push(Object.assign(part, { key: 'g:' + gid + '~' + e, title: main.title, _titles: [...new Set(part._titles.concat(main.title))] }));
       }
     } else if (allowed([w]).length) items.push(makeItem(w, [w], null));

@@ -310,6 +310,12 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   const backEd = (await call('PUT', '/api/catalog/work/edition', { key: colKey, editions: 'auto' })).data;
   ok(setEd.edition === 'uncensored' && setWork.editionSet && setWork.titleEdition === 'colored' && setWork.versions.map(v => v.edition).join() === 'base,uncensored,animated,raw+uncensored' &&
     backEd.edition === 'colored' && !backEd.editionSet, `a version set by hand replaces the title's, and goes back to it (${setEd.edition} → ${backEd.edition})`);
+  // Merged by hand although the titles say different versions: one work (the main one's version), as before
+  const vm = (await call('POST', '/api/catalog/merge', { keys: [night.versions[0].key, colKey], primary: night.versions[0].key })).data;
+  const vmWork = (await call('GET', `/api/catalog/work?key=${encodeURIComponent('g:' + vm.groupId)}`)).data.work;
+  ok(vmWork && vmWork.sources.length === 2 && vmWork.edition === 'base' && vmWork.versions.length === 3 && vm.item && vm.item.sources.length === 2,
+    `works merged by hand stay one work even when their titles say different versions (${vmWork ? vmWork.sources.length : 0} sites, ${vmWork ? vmWork.versions.map(v => v.edition).join(',') : ''})`);
+  await call('DELETE', `/api/catalog/merge/${vm.groupId}`);
   await call('DELETE', `/api/catalog/sources/${vsrc.id}`);
   // Several works at once (the source's setting) with as many requests to the site in progress, even when its
   // pages answer faster than the pause (each lane pauses between its own requests; starts staggered)
