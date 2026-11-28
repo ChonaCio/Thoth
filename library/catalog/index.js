@@ -798,8 +798,12 @@ function allowed(members) {
 }
 function makeItem(primary, members, groupId) {
   const lib = members.map(libraryMatch).find(Boolean) || null;
-  // The title shown: English first (the main entry's, another source's, or one of the other titles)
-  const title = preferEnglish([primary.title].concat(members.map(m => m.title), primary.altTitles || [], ...members.map(m => m.altTitles || []))) || primary.title || '';
+  // The title shown: for works merged by hand, the main work's (the title the administrator saw for the one they
+  // chose, kept with the merge; merges from before that: the main work's own title, as it was listed alone).
+  // Otherwise English first (the main entry's, another source's, or one of the other titles)
+  const g = groupId ? db.catalogMerges.groups[groupId] : null;
+  const chosen = g && !g.auto ? g.title || preferEnglish([primary.title].concat(primary.altTitles || [])) : null;
+  const title = chosen || preferEnglish([primary.title].concat(members.map(m => m.title), primary.altTitles || [], ...members.map(m => m.altTitles || []))) || primary.title || '';
   const genres = terms.unify(...members.map(m => (m.genres || []).concat(m.tags || [])));
   return {
     // (every title of every site, for searching: the altTitles shown are cut to 20, MangaDex works have more)
@@ -1067,7 +1071,8 @@ function keepApart(keys) {
   for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) s.add(pairKey(keys[i], keys[j]));
   db.catalogMerges.apart = [...s].slice(-20000);
 }
-function merge(keys, primary, { auto = null } = {}) {
+// title: the title the administrator saw for the work chosen as the main one (kept as the merged work's title)
+function merge(keys, primary, { auto = null, title = null } = {}) {
   keys = [...new Set((keys || []).filter(k => typeof k === 'string'))];
   const all = new Set(allWorks().map(w => w.key));
   if (keys.length < 2 || keys.some(k => !all.has(k))) throw err(400, 'invalid');
@@ -1079,6 +1084,8 @@ function merge(keys, primary, { auto = null } = {}) {
   const id = 'm' + crypto.randomBytes(5).toString('hex');
   groups[id] = { keys: [...merged], primary: merged.has(primary) ? primary : keys[0], at: new Date().toISOString() };
   if (auto) groups[id].auto = auto; // { reason, detail }: merged without asking
+  const shown = typeof title === 'string' ? title.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  if (shown && !auto) groups[id].title = shown;
   // Merged by hand: works that were separated before may be merged again
   if (!auto && db.catalogMerges.apart) { const ks = [...merged]; db.catalogMerges.apart = db.catalogMerges.apart.filter(p => { const [a, b] = p.split('|'); return !(ks.includes(a) && ks.includes(b)); }); }
   store.saveLibrary();
@@ -1088,14 +1095,14 @@ function merge(keys, primary, { auto = null } = {}) {
 // Several merges made out of one suggestion (it grouped two works or more that are different): each group merged,
 // and the groups kept apart from each other (never suggested or merged automatically together again)
 function mergePlan(merges) {
-  const plan = (Array.isArray(merges) ? merges : []).slice(0, 50).map(x => ({ keys: [...new Set(((x && x.keys) || []).filter(k => typeof k === 'string'))], primary: x && x.primary }));
+  const plan = (Array.isArray(merges) ? merges : []).slice(0, 50).map(x => ({ keys: [...new Set(((x && x.keys) || []).filter(k => typeof k === 'string'))], primary: x && x.primary, title: x && x.title }));
   const all = new Set(allWorks().map(w => w.key)), seen = new Set();
   if (!plan.length) throw err(400, 'invalid');
   for (const x of plan) {
     if (x.keys.length < 2 || x.keys.some(k => !all.has(k) || seen.has(k))) throw err(400, 'invalid'); // (a work in one merge only)
     x.keys.forEach(k => seen.add(k));
   }
-  const groups = plan.map(x => merge(x.keys, x.keys.includes(x.primary) ? x.primary : x.keys[0]));
+  const groups = plan.map(x => merge(x.keys, x.keys.includes(x.primary) ? x.primary : x.keys[0], { title: x.keys.includes(x.primary) ? x.title : null }));
   if (plan.length > 1) {
     const s = apartSet();
     for (let i = 0; i < plan.length; i++) for (let j = i + 1; j < plan.length; j++) for (const a of plan[i].keys) for (const b of plan[j].keys) s.add(pairKey(a, b));
@@ -1122,7 +1129,7 @@ function splitOff(groupId, key) {
   for (const k of rest) s.add(pairKey(key, k));
   db.catalogMerges.apart = [...s].slice(-20000);
   if (rest.length < 2) delete db.catalogMerges.groups[groupId];
-  else { g.keys = rest; if (g.primary === key) g.primary = rest[0]; }
+  else { g.keys = rest; if (g.primary === key) { g.primary = rest[0]; delete g.title; } } // (its title went with it)
   store.saveLibrary();
   catalogVersion++;
   return { groupId: rest.length < 2 ? null : groupId, keys: rest };

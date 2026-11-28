@@ -495,6 +495,18 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   ok((await call('GET', `/api/catalog/work?key=${encodeURIComponent(det.key)}`)).data.work.sources.length === 2, 'back to the title\'s version: one version again');
   await call('DELETE', `/api/catalog/merge/${mg.groupId}`);
   ok((await call('GET', '/api/catalog?q=blue%20moon')).data.total === 2, 'separating them again');
+  // The title of the work chosen as the main one is the merged work's (whichever reads more like English)
+  {
+    const singles = (await call('GET', '/api/catalog?limit=200')).data.items.filter(it => !it.groupId && it.sources.length === 1);
+    const a = singles[0], b = singles.find(it => it.title !== a.title);
+    const keys = [a.sources[0].key, b.sources[0].key];
+    const m1 = (await call('POST', '/api/catalog/merge', { keys, primary: b.sources[0].key })).data;
+    const m2 = (await call('POST', '/api/catalog/merge', { keys, primary: a.sources[0].key, title: 'Shown As Chosen' })).data;
+    ok(m1.item.title === b.title && m2.item.title === 'Shown As Chosen' && (await call('GET', `/api/catalog/work?key=${encodeURIComponent(m2.item.key)}`)).data.work.title === 'Shown As Chosen',
+      `merged by hand: the chosen work's title ("${m1.item.title}" for "${b.title}"; then the title shown when it was chosen)`);
+    await call('DELETE', `/api/catalog/merge/${m2.groupId}`);
+    await call('DELETE', `/api/catalog/corrections/apart?pair=${encodeURIComponent([...keys].sort().join('|'))}`);
+  }
   let corr = (await call('GET', '/api/catalog/corrections')).data;
   const pair = corr.apart.find(x => x.works.some(w => w.title === 'Blue Moon'));
   ok(pair && pair.works.length === 2, 'manual corrections: the separated works are listed as kept apart');

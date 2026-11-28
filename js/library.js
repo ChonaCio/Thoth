@@ -490,7 +490,8 @@
     keys.forEach(function (k) { catMerging[k] = true; });
     lockCatCards();
     var unlock = function () { keys.forEach(function (k) { delete catMerging[k]; }); lockCatCards(); };
-    return api('POST', '/api/catalog/merge', { keys: all, primary: main.primaryKey || main.sources[0].key }).then(function (r) {
+    // (the title shown for the main work is kept as the merged work's)
+    return api('POST', '/api/catalog/merge', { keys: all, primary: main.primaryKey || main.sources[0].key, title: main.title }).then(function (r) {
       unlock();
       cache.catMerge = null; // (merge suggestions and saved merges: asked again when opened)
       var merged = r.item;
@@ -5291,11 +5292,12 @@
         var cplan = csec ? boardPlan(csec) : [];
         if (!cplan.length) return A().toast(t('files.mergeNothing'));
         var cg = cm.data.groups.filter(function (x) { return x.key === gk; })[0], ctitle = {};
-        (cg ? cg.works : []).forEach(function (w) { ctitle[w.key] = w.title + ' (' + w.source + ')'; });
+        var cname = {};
+        (cg ? cg.works : []).forEach(function (w) { ctitle[w.key] = w.title + ' (' + w.source + ')'; cname[w.key] = w.title; });
         // (several merges: what will be done, confirmed first)
         if (cplan.length > 1 && !confirm(t('files.mergePlanConfirm', { count: cplan.length }) + '\n\n' + cplan.map(function (x) { return t('cat.mergePlanLine', { count: x.ids.length, title: ctitle[x.keep] || x.keep }); }).join('\n') + '\n\n' + t('files.mergePlanApart'))) return;
         btn.disabled = true;
-        return api('POST', '/api/catalog/merge-plan', { merges: cplan.map(function (x) { return { keys: x.ids, primary: x.keep }; }) }).then(function () {
+        return api('POST', '/api/catalog/merge-plan', { merges: cplan.map(function (x) { return { keys: x.ids, primary: x.keep, title: cname[x.keep] || undefined }; }) }).then(function () {
           A().toast(t(cplan.length > 1 ? 'cat.mergesDone' : 'common.saved', { count: cplan.length }));
           catSuggDone(gk);
           cache.catalog = null;
