@@ -785,7 +785,15 @@ sites added as **sources**, with its metadata and chapter list.
   in brackets or not — say which version a work is, and **versions of a work are one catalog entry**, as in a
   library: its card says "N versions" and its page has a tab per version (Regular first) over the chapters. Works
   are only merged with works of the same version. (Libraries recognize the same markers in brackets:
-  `One Piece [AI ANIMATION]` is the Animated version.)
+  `One Piece [AI ANIMATION]` is the Animated version.) Several words together count too, with `Official`, the kind
+  of work and words like `Version`/`Edition` around the marker: `(Official Colored)`, `- Official Colored`,
+  `(Colored Edition)`, `(Official English Raw)`, `(Full Color Official Translation)`, `(Colorized)`, `(In Color)`;
+  `(Official Manhwa)`, `[Official Webtoon]`, `(Official Light Novel)` are noise, and when the site gives no type the
+  kind named becomes the work's type.
+- **Change a version by hand.** When a title says the wrong version (a work found *Raw* that is colored), an
+  administrator opens the work's version and uses **Change version**: *From the title* or the versions ticked
+  (none = Regular). It applies to every site of that version, stays when the sites are read again, and the page
+  says "version set by hand (the title says …)".
 - **A work's chapters:** tabs over the list — **All chapters** (every chapter of every source once, with a link to
   each source that has it; premium ones marked) and one tab per source.
 - **Changed reading settings are applied to every work:** when a source's selectors, clicks, patterns or kind of

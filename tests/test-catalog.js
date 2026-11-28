@@ -86,7 +86,7 @@ const site = http.createServer((req, res) => {
   if (u.pathname === '/tabs/work') return send(200, '<h1 class="t">Tabbed Work</h1><nav><button class="info-tab">Info</button><button class="ch-tab" data-url="/tabs/work/chapters">Chapters</button></nav><div class="info" style="display:none"><span class="g">Mystery</span></div><div id="tab-body"></div>');
   if (u.pathname === '/tabs/work/chapters') return send(200, '<ul><li class="c"><a href="/tabs/c2">Chapter 2</a></li><li class="c"><a href="/tabs/c1">Chapter 1</a></li></ul>');
   // Titles with noise and version markers: one work in three versions
-  const VER = { a: 'Night Sky (Official) - engsub', b: 'Night Sky [AI ANIMATION]', c: 'Night Sky (Raw) Uncensored - Version Site' };
+  const VER = { a: 'Night Sky (Official) - engsub', b: 'Night Sky [AI ANIMATION]', c: 'Night Sky (Raw) Uncensored - Version Site', d: 'Night Sky (Official Colored)' };
   if (u.pathname === '/ver/list') return send(200, Object.keys(VER).map(k => `<div class="v"><a href="/ver/w/${k}">${VER[k]}</a></div>`).join(''));
   if ((m0 = /^\/ver\/w\/(\w)$/.exec(u.pathname)) && VER[m0[1]]) return send(200, `<h1>${VER[m0[1]]}</h1><ul><li class="c"><a href="/ver/w/${m0[1]}/1">Chapter 1</a></li></ul>`);
   // A chapter list that loads more as it's scrolled: 2 in the page, the rest from a JSON API with a cursor
@@ -297,10 +297,19 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   await crawled(vsrc.id);
   const vlist = (await call('GET', `/api/catalog?source=${vsrc.id}`)).data;
   const night = vlist.items[0];
-  ok(vlist.total === 1 && night.title === 'Night Sky' && night.versions.length === 3 && night.versions.map(v => v.edition).join() === 'base,animated,raw+uncensored',
-    `one work in three versions, titles without their noise ("${night.title}": ${night.versions.map(v => v.edition).join(', ')})`);
-  const anim = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(night.versions[1].key)}`)).data.work;
-  ok(anim.title === 'Night Sky' && anim.editions.join() === 'animated' && anim.versions.length === 3 && anim.sources[0].chapterList.length === 1, 'a version’s page: its own chapters, the work’s versions as tabs');
+  ok(vlist.total === 1 && night.title === 'Night Sky' && night.versions.length === 4 && night.versions.map(v => v.edition).join() === 'base,colored,animated,raw+uncensored',
+    `one work in four versions, titles without their noise, "(Official Colored)" too ("${night.title}": ${night.versions.map(v => v.edition).join(', ')})`);
+  const anim = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(night.versions[2].key)}`)).data.work;
+  ok(anim.title === 'Night Sky' && anim.editions.join() === 'animated' && anim.versions.length === 4 && anim.sources[0].chapterList.length === 1, 'a version’s page: its own chapters, the work’s versions as tabs');
+  // A version set by hand (found Colored by its title, it's really Uncensored), and back to the title's
+  const colKey = night.versions[1].key;
+  ok((await call('PUT', '/api/catalog/work/edition', { key: colKey, editions: ['uncensored'] }, bob)).status === 403 &&
+    (await call('PUT', '/api/catalog/work/edition', { key: colKey, editions: ['sepia'] })).status === 400, 'only administrators set a version, and only a known one');
+  const setEd = (await call('PUT', '/api/catalog/work/edition', { key: colKey, editions: ['uncensored'] })).data;
+  const setWork = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(setEd.key)}`)).data.work;
+  const backEd = (await call('PUT', '/api/catalog/work/edition', { key: colKey, editions: 'auto' })).data;
+  ok(setEd.edition === 'uncensored' && setWork.editionSet && setWork.titleEdition === 'colored' && setWork.versions.map(v => v.edition).join() === 'base,uncensored,animated,raw+uncensored' &&
+    backEd.edition === 'colored' && !backEd.editionSet, `a version set by hand replaces the title's, and goes back to it (${setEd.edition} → ${backEd.edition})`);
   await call('DELETE', `/api/catalog/sources/${vsrc.id}`);
   // Several works at once (the source's setting) with as many requests to the site in progress, even when its
   // pages answer faster than the pause (each lane pauses between its own requests; starts staggered)

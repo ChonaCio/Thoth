@@ -1918,6 +1918,33 @@
   // A chapter that can't be read for free right now (premium, locked behind coins or a pass)
   function premiumBadge(c) { return c.pr ? ' <span class="badge badge--premium" title="' + esc(t('cat.premiumHelp')) + '">' + icon('lock') + esc(t('cat.premium')) + '</span>' : ''; }
   function catWorkState(key) { cache.catWork = cache.catWork || {}; return cache.catWork[key]; }
+  // "Raw + Uncensored", "Regular" for a version's key ('raw+uncensored', 'base')
+  function editionNames(key) { return String(key || 'base').split('+').map(editionLabel).join(' + '); }
+  // Setting a catalog work's version by hand: the title's, or the versions ticked (none: Regular)
+  function catEditionDialog(key) {
+    var d = catWorkState(key), w = d && d.work;
+    if (!w) return;
+    var now = w.editions || [];
+    openForm({
+      title: t('cat.editionTitle'),
+      note: t('cat.editionNote'),
+      fields: [
+        { name: 'mode', label: t('cat.editionMode'), type: 'select', value: w.editionSet ? 'set' : 'auto',
+          options: [{ value: 'auto', label: t('cat.editionAuto', { version: editionNames(w.titleEdition || w.edition) }) }, { value: 'set', label: t('cat.editionManual') }] }
+      ].concat(['colored', 'raw', 'uncensored', 'animated'].map(function (e) {
+        return { name: 'ed-' + e, label: editionLabel(e), type: 'checkbox', value: now.indexOf(e) !== -1, showWhen: { field: 'mode', value: 'set' } };
+      })),
+      onSubmit: function (v) {
+        var list = v.mode === 'auto' ? 'auto' : ['colored', 'raw', 'uncensored', 'animated'].filter(function (e) { return v['ed-' + e]; });
+        return api('PUT', '/api/catalog/work/edition', { key: w.key, editions: list }).then(function (r) {
+          cache.catWork = {}; cache.catalog = null; cache.catMerge = null;
+          A().toast(t('cat.editionSaved', { version: editionNames(r.edition) }));
+          if (r.key && r.key !== key) location.hash = '#catalog/work?key=' + encodeURIComponent(r.key);
+          else refreshCurrent();
+        });
+      }
+    });
+  }
   function catalogWork(route) {
     var key = route.query.get('key') || '';
     var d = catWorkState(key);
@@ -1991,7 +2018,10 @@
           (w.altTitles.length ? '<p class="muted small detail__alt">' + esc(w.altTitles.slice(0, 6).join(' · ')) + '</p>' : '') +
           (w.genres.length ? chips(w.genres.map(esc), 'chip--genre') : '') +
           (w.summary ? '<p class="detail__summary">' + esc(w.summary) + '</p>' : '') +
-          '<p class="muted small">' + esc(t('cat.foundOn', { sources: w.sources.map(function (s) { return s.name; }).join(', ') })) + '</p>' +
+          '<p class="muted small">' + esc(t('cat.foundOn', { sources: w.sources.map(function (s) { return s.name; }).join(', ') })) +
+            (w.editionSet ? ' · ' + esc(t('cat.editionSetNote', { title: editionNames(w.titleEdition) })) : '') + '</p>' +
+          // (a version found wrong by its title, "Raw" when it's colored, set by hand)
+          (isAdmin() ? '<button class="btn btn--text" data-lib="cat-edition" data-work="' + esc(key) + '">' + icon('edit') + esc(t('cat.editionChange')) + '</button>' : '') +
           (isAdmin() && w.groupId ? '<button class="btn btn--text btn--danger" data-lib="cat-unmerge" data-id="' + esc(w.groupId) + '" data-work="' + esc(key) + '">' + esc(t('cat.unmerge')) + '</button>' : '') +
         '</div>' +
       '</div>' + (isAdmin() && window.DownloadsPage ? window.DownloadsPage.workBox(w.key) : '') + missingList + versionTabs + chapterTabs + sources;
@@ -5195,6 +5225,7 @@
         if (cw) { cw.showAll = cw.showAll || {}; cw.showAll[btn.dataset.key] = true; A().renderPage(); }
         return;
       }
+      case 'cat-edition': return catEditionDialog(btn.dataset.work);
       case 'cat-unmerge':
         if (!confirm(t('cat.unmerge') + '?')) return;
         return api('DELETE', '/api/catalog/merge/' + encodeURIComponent(id)).then(function () {

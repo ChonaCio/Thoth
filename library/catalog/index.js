@@ -586,7 +586,12 @@ function sourceWorks(id) {
     const remove = db.catalogSettings.titleRemove || [];
     const p = parseTitle(w.rawTitle || w.title, { sourceNames: names, remove });
     const alt = [...new Set((w.rawAltTitles || w.altTitles || []).map(a => parseTitle(a, { sourceNames: names, remove }).title).filter(a => a && a !== p.title))];
-    return Object.assign(w, { key: id + ':' + w.sid, sourceId: id, rawTitle: w.rawTitle || w.title, title: p.title, editions: p.editions, rawAltTitles: w.rawAltTitles || w.altTitles || [], altTitles: alt });
+    // (the version an administrator set by hand wins over the title's; a kind the title names, "(Official Manhwa)",
+    // is the type when the site gave none)
+    const key = id + ':' + w.sid, set = (db.catalogSettings.editions || {})[key];
+    if (!w.type && p.kind) w.typeFromTitle = p.kind;
+    return Object.assign(w, { key, sourceId: id, rawTitle: w.rawTitle || w.title, title: p.title, editions: Array.isArray(set) ? set : p.editions, titleEditions: p.editions, editionSet: Array.isArray(set),
+      rawAltTitles: w.rawAltTitles || w.altTitles || [], altTitles: alt });
   });
   loaded.set(id, { mtime, list, byKey: null });
   catalogVersion++;
@@ -620,6 +625,25 @@ function setTitleCleanup(list) {
   let merged = 0;
   try { merged = autoMerge(); } catch (e) { console.error('[catalog] automatic merge:', e.message); }
   return Object.assign(titleCleanup(), { merged });
+}
+// A version set by hand (found Raw by its title, but it's Colored): every entry of that version of the work gets
+// the versions given (['colored'], ['raw', 'uncensored'], [] = Regular); null or 'auto' goes back to the titles'.
+// → { key: the version's key now, edition, editionSet }
+function setEdition(key, editions) {
+  catalogItems();
+  const it = itemsMemo.byKey.get(String(key || ''));
+  if (!it) throw err(404, 'notFound');
+  const auto = editions == null || editions === 'auto';
+  const given = auto ? [] : Array.isArray(editions) ? editions : String(editions).split(/[+,]/);
+  if (!auto && given.some(e => e !== 'base' && !EDITION_ORDER.includes(String(e)))) throw err(400, 'invalid');
+  const list = EDITION_ORDER.filter(e => given.includes(e));
+  const map = db.catalogSettings.editions || (db.catalogSettings.editions = {});
+  for (const s of it.sources) { if (auto) delete map[s.key]; else map[s.key] = list; }
+  store.saveLibrary();
+  loaded.clear(); catalogVersion++; // (titles and versions worked out again)
+  catalogItems();
+  const now = itemsMemo.byKey.get(it.sources[0].key);
+  return { key: now ? now.key : key, edition: now ? now.edition : editionKey(list), editionSet: Boolean(now && now.editionSet) };
 }
 function allWorks() { return Object.keys(db.catalogSources).flatMap(id => sourceWorks(id)); }
 // (by key through an index per source: a grid asks for dozens of covers at once)
@@ -758,10 +782,10 @@ function makeItem(primary, members, groupId) {
     // (every title of every site, for searching: the altTitles shown are cut to 20, MangaDex works have more)
     _titles: [...new Set(members.flatMap(m => [m.title, m.rawTitle].concat(m.altTitles || [], m.rawAltTitles || [])).filter(Boolean))],
     key: groupId ? 'g:' + groupId : primary.key, groupId, primaryKey: primary.key, title, altTitles: [...new Set(members.flatMap(m => [m.title].concat(m.altTitles || [])).filter(t => t && t !== title))].slice(0, 20),
-    editions: primary.editions || [], edition: editionKey(primary.editions),
+    editions: primary.editions || [], edition: editionKey(primary.editions), editionSet: members.some(m => m.editionSet), titleEdition: editionKey(primary.titleEditions),
     cover: Boolean(members.find(m => m.cover)), coverKey: (members.find(m => m.key === primary.key && m.cover) || members.find(m => m.cover) || primary).key,
     summary: primary.summary || (members.find(m => m.summary) || {}).summary || '', authors: [...new Set(members.flatMap(m => m.authors || []))].slice(0, 12), genres,
-    status: primary.status || 'unknown', type: primary.type || null, year: primary.year || null,
+    status: primary.status || 'unknown', type: primary.type || (members.find(m => m.type) || {}).type || primary.typeFromTitle || (members.find(m => m.typeFromTitle) || {}).typeFromTitle || null, year: primary.year || null,
     sources: members.map(m => ({ key: m.key, sourceId: m.sourceId, name: (db.catalogSources[m.sourceId] || {}).name || m.sourceId, url: m.url, chapters: m.chapterCount || 0, premium: m.premiumChapters || 0, lastChapter: m.lastChapter || null, partial: Boolean(m.partial) })),
     chapters: Math.max(0, ...members.map(m => m.chapterCount || 0)), lastChapter: members.map(m => m.lastChapter).filter(Boolean).sort((a, b) => parseFloat(b) - parseFloat(a))[0] || null,
     updatedAt: members.map(m => m.lastChapterAt || m.detailAt || m.addedAt || '').sort().pop() || null,
@@ -1263,5 +1287,5 @@ require('../../config').onChange(changed => {
   if (changed.includes('catalogThumbsPerMin') && !(thumbCfg().perMin > 0) && thumbs.info().pid) thumbs.call('stopWarm').catch(() => {});
 });
 
-module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
+module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
   list, facets, detail, dataVersion, warmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, cover, info, types, jobs, libraryMatch, pumpCrawls };

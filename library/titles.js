@@ -55,15 +55,21 @@ function preferEnglish(titles) {
 const EDITION_ORDER = ['colored', 'raw', 'uncensored', 'animated'];
 const MARKERS = [
   [/^(?:ai[\s_-]*animation|ai[\s_-]*cc|ai[\s_-]*anime|motion(?:[\s_-]*comics?)?|animated|animation|anime[\s_-]*version)$/i, 'animated'],
-  [/^(?:full[\s_-]*colou?r(?:ed)?|colou?r(?:ed)?(?:[\s_-]*version)?|digital[\s_-]*colou?r(?:ed)?)$/i, 'colored'],
-  [/^(?:raws?|raw[\s_-]*(?:scans?|version))$/i, 'raw'],
-  [/^(?:uncensored|uncen(?:sored)?)$/i, 'uncensored'],
+  [/^(?:(?:full|in|digital)?[\s_-]*(?:colou?r(?:ed)?|colou?ri[sz]ed)(?:[\s_-]*(?:version|edition|ver\.?))?)$/i, 'colored'],
+  [/^(?:raws?|raw[\s_-]*(?:scans?|version|edition))$/i, 'raw'],
+  [/^(?:uncensored|uncen(?:sored)?)(?:[\s_-]*(?:version|edition|ver\.?))?$/i, 'uncensored'],
   [/^(?:regular|normal|original(?:[\s_-]*version)?|base)$/i, 'base']
 ];
 // Bare words at the end that are versions ("Solo Leveling Raw"): only these, never "base" words (a title may end in "Original")
-const BARE_END = /(?:^|[\s\-–—|:,])((?:full[\s_-]*)?colou?r(?:ed)?|raws?|uncensored|uncen|ai[\s_-]*animation|ai[\s_-]*cc|motion(?:[\s_-]*comics?)?)\s*$/i;
+// (an "Official" before it goes too: "Solo Leveling Official Colored")
+const BARE_END = /(?:^|[\s\-–—|:,])((?:official[\s_-]+)?(?:(?:full[\s_-]*)?colou?r(?:ed)?|raws?|uncensored|uncen|ai[\s_-]*animation|ai[\s_-]*cc|motion(?:[\s_-]*comics?)?))\s*$/i;
 // Not part of a title: "(Official)", "[Eng Sub]", " - engsub"…
-const NOISE = /^(?:official(?:[\s_-]*(?:translation|release|english))?|eng(?:lish)?[\s_-]*sub(?:bed|s)?|engsub|eng|english|en|scans?|scanlations?|webtoon|manhwa|manga|manhua|webcomic|novel|hd|new|completed?|ongoing|free)$/i;
+const NOISE = /^(?:official(?:[\s_-]*(?:translation|release|english))?|oficial|officiel(?:le)?|offiziell|eng(?:lish)?[\s_-]*sub(?:bed|s)?|engsub|eng|english|en|scans?|scanlations?|webtoons?|manhwa|manga|manhua|webcomics?|comics?|(?:light|web)[\s_-]*novels?|novels?|hd|new|completed?|ongoing|free)$/i;
+// The kind of work a title names ("(Official Manhwa)"): the catalog's types
+const KIND_WORDS = [[/^manhwa$/i, 'manhwa'], [/^manhua$/i, 'manhua'], [/^manga$/i, 'manga'], [/^(?:webtoons?|webcomics?)$/i, 'webcomic'], [/^comics?$/i, 'comic'], [/^(?:(?:light|web)[\s_-]*)?novels?$/i, 'novel']];
+const kindOf = s => { const x = String(s).trim(); for (const [re, k] of KIND_WORDS) if (re.test(x)) return k; return null; };
+// Words that only say "this version" ("Colored Version", "Official Release"): fine next to a version or noise word
+const FILLER = /^(?:version|edition|ver\.?|release|translation|translated)$/i;
 const markerOf = s => { const x = String(s).trim(); for (const [re, e] of MARKERS) if (re.test(x)) return e; return null; };
 const escapeRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -73,6 +79,33 @@ const escapeRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // opts.remove: text an administrator listed as never part of a title (removed wherever it is, any case)
 function parseTitle(raw, { sourceNames = [], bare = true, noise = true, remove = [] } = {}) {
   const isNoise = p => noise && NOISE.test(String(p).trim());
+  const kinds = new Set();
+  // What a bracketed part or tail is: [versions and 'noise'], or null when it's part of the title. One word or
+  // phrase ("Raw", "Official"), or several in a row, each a version, noise or a filler word: "Official Colored",
+  // "Official Manhwa", "Colored Webtoon Version", "Official English Raw", "Full Color Official Translation"
+  const partKinds = p => {
+    const x = String(p).trim();
+    const one = markerOf(x) || (isNoise(x) ? 'noise' : null);
+    if (one) { if (one === 'noise' && kindOf(x)) kinds.add(kindOf(x)); return [one]; }
+    if (!noise) return null;
+    const w = x.split(/[\s_]+/).filter(Boolean);
+    if (w.length < 2 || w.length > 8) return null;
+    const walk = i => {
+      if (i === w.length) return [];
+      for (let j = Math.min(w.length, i + 3); j > i; j--) {
+        const piece = w.slice(i, j).join(' ');
+        const k = markerOf(piece) || (isNoise(piece) ? 'noise' : FILLER.test(piece) ? 'filler' : null);
+        if (!k) continue;
+        const rest = walk(j);
+        if (rest) return [{ k, piece }].concat(rest);
+      }
+      return null;
+    };
+    const runs = walk(0);
+    if (!runs || runs.every(r => r.k === 'filler')) return null;
+    runs.forEach(r => { if (r.k === 'noise' && kindOf(r.piece)) kinds.add(kindOf(r.piece)); });
+    return runs.map(r => (r.k === 'filler' ? 'noise' : r.k));
+  };
   let t = String(raw || '').replace(/\s+/g, ' ').trim();
   for (const r of remove) { const x = String(r || '').trim(); if (x) t = t.replace(new RegExp(escapeRe(x), 'gi'), ' '); }
   if (remove.length) t = t.replace(/[\[(]\s*[\])]/g, ' ').replace(/\s+/g, ' ').trim(); // (brackets left empty)
@@ -89,28 +122,31 @@ function parseTitle(raw, { sourceNames = [], bare = true, noise = true, remove =
   for (let i = 0; i < 6; i++) {
     const before = t;
     t = t.replace(/\s*[\[(]\s*([^\])[(]{1,40}?)\s*[\])]/g, (whole, inner) => {
-      const parts = inner.split(/\s*[,/+&]\s*|\s+-\s+/);
-      const kinds = parts.map(p => markerOf(p) || (isNoise(p) ? 'noise' : null));
-      if (kinds.every(Boolean)) { kinds.forEach(k => { if (k !== 'noise' && k !== 'base') editions.add(k); }); return ' '; }
+      const parts = inner.split(/\s*[,/+&]\s*|\s+-\s+/).map(partKinds);
+      if (parts.every(Boolean)) { [].concat(...parts).forEach(k => { if (k !== 'noise' && k !== 'base') editions.add(k); }); return ' '; }
       return whole;
     }).replace(/\s+/g, ' ').trim();
-    // Tails after a separator: " - engsub", " | Official", " - Raw"
-    const tail = /\s*[-–—|:]\s*([^-–—|:]{1,30})$/.exec(t);
-    if (tail) {
-      const k = markerOf(tail[1]) || (isNoise(tail[1]) ? 'noise' : null);
-      if (k) { if (k !== 'noise' && k !== 'base') editions.add(k); t = t.slice(0, tail.index).trim(); }
+    // Tails after a separator: " - engsub", " | Official", " - Raw", " - Official Colored"
+    const tail = /\s*[-–—|:]\s*([^-–—|:]{1,40})$/.exec(t);
+    if (tail && tail.index > 0) {
+      const ks = partKinds(tail[1]);
+      if (ks) { ks.forEach(k => { if (k !== 'noise' && k !== 'base') editions.add(k); }); t = t.slice(0, tail.index).trim(); }
     }
     if (bare) {
       const m = BARE_END.exec(t);
       // (only with enough title left: "Eat Raw" stays a title)
-      if (m && m.index > 0 && t.slice(0, m.index).replace(/[\s\-–—|:,]+$/, '').length >= 5) { const k = markerOf(m[1]); if (k) { editions.add(k); t = t.slice(0, m.index).trim(); } }
+      if (m && m.index > 0 && t.slice(0, m.index).replace(/[\s\-–—|:,]+$/, '').length >= 5) {
+        const k = markerOf(m[1].replace(/^official[\s_-]+/i, ''));
+        if (k) { editions.add(k); t = t.slice(0, m.index).trim(); }
+      }
     }
     t = t.replace(/[\s\-–—|:,]+$/, '').trim();
     if (t === before) break;
   }
   const list = EDITION_ORDER.filter(e => editions.has(e));
   const main = ['animated', 'colored', 'uncensored', 'raw'].find(e => editions.has(e)) || null;
-  return { title: t || String(raw || '').trim(), editions: list, edition: main };
+  // kind: the kind of work the title named ("(Official Manhwa)" → manhwa), when it named one only
+  return { title: t || String(raw || '').trim(), editions: list, edition: main, kind: kinds.size === 1 ? [...kinds][0] : null };
 }
 
 /* ---------------- several titles in one line ("Other names: A; B, C") ----------------

@@ -65,9 +65,15 @@ async function until(fn, ms = 30000) { const t0 = Date.now(); while (Date.now() 
   const { parseTitle } = require(path.join(APP, 'library', 'titles.js'));
   const pt = (x, o) => { const p = parseTitle(x, o); return p.title + (p.editions.length ? ' [' + p.editions.join('+') + ']' : ''); };
   const titleCases = [['Solo Leveling (Official) - engsub', 'Solo Leveling'], ['One Piece [AI ANIMATION]', 'One Piece [animated]'], ['Tomb Raider King [AI CC]', 'Tomb Raider King [animated]'],
-    ['Berserk (Raw) Uncensored', 'Berserk [raw+uncensored]'], ['Berserk - Full Colored', 'Berserk [colored]'], ['Kingdom Uncen', 'Kingdom [uncensored]'], ['Eat Raw', 'Eat Raw'], ['Lookism (2019)', 'Lookism (2019)']];
+    ['Berserk (Raw) Uncensored', 'Berserk [raw+uncensored]'], ['Berserk - Full Colored', 'Berserk [colored]'], ['Kingdom Uncen', 'Kingdom [uncensored]'], ['Eat Raw', 'Eat Raw'], ['Lookism (2019)', 'Lookism (2019)'],
+    // "(Official <version or kind>)" and other ways of saying it
+    ['Solo Leveling (Official Colored)', 'Solo Leveling [colored]'], ['Solo Leveling (Official Manhwa)', 'Solo Leveling'], ['Tower of God [Official Webtoon]', 'Tower of God'],
+    ['Berserk (Official Colored Version)', 'Berserk [colored]'], ['Berserk - Official Colored', 'Berserk [colored]'], ['One Piece (Official English Raw)', 'One Piece [raw]'],
+    ['Vagabond (Full Color Official Translation)', 'Vagabond [colored]'], ['Vagabond (Official Colored, Uncensored)', 'Vagabond [colored+uncensored]'], ['Solo Leveling Official Colored', 'Solo Leveling [colored]'],
+    ['Dragon Ball (Colorized)', 'Dragon Ball [colored]'], ['Monster (In Color)', 'Monster [colored]'], ['Title (Version 2)', 'Title (Version 2)'], ["Title (Director's Edition)", "Title (Director's Edition)"], ['Re:Zero - Starting Life', 'Re:Zero - Starting Life']];
   const badTitles = titleCases.filter(([x, want]) => pt(x) !== want).map(([x]) => x + ' → ' + pt(x));
-  ok(!badTitles.length && pt('Tower of God - Fake Scans', { sourceNames: ['Fake Scans'] }) === 'Tower of God' && pt('Work (Manga) [MOTION]', { bare: false, noise: false }) === 'Work (Manga) [animated]',
+  ok(!badTitles.length && pt('Tower of God - Fake Scans', { sourceNames: ['Fake Scans'] }) === 'Tower of God' && pt('Work (Manga) [MOTION]', { bare: false, noise: false }) === 'Work (Manga) [animated]' &&
+    parseTitle('Solo Leveling (Official Manhwa)').kind === 'manhwa' && parseTitle('Work (Official Light Novel)').kind === 'novel' && parseTitle('Work (Raw)').kind === null,
     `titles: noise taken out, versions found (several, with or without brackets)${badTitles.length ? ' (' + badTitles.join('; ') + ')' : ''}`);
   // The same rules for chapter names read on sites (external catalog)
   const { chapterTitle } = require(path.join(APP, 'library', 'naming.js'));
