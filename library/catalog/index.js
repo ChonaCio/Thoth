@@ -636,10 +636,11 @@ function setEdition(key, editions, source = null) {
   let it = itemsMemo.byKey.get(String(key || ''));
   if (!it) throw err(404, 'notFound');
   if (source) {
-    const s = it.sources.find(x => x.key === source);
+    // (any site of the work, whichever version it's in now)
+    const s = it.sources.concat((it._view || it).sources, ...(it._parts || []).map(p => p.sources)).find(x => x.key === source);
     if (!s) throw err(400, 'invalid');
     it = Object.assign({}, it, { sources: [s] });
-  }
+  } else it = it._view || it; // (the version shown: its sites)
   const auto = editions == null || editions === 'auto';
   const given = auto ? [] : Array.isArray(editions) ? editions : String(editions).split(/[+,]/);
   if (!auto && given.some(e => e !== 'base' && !EDITION_ORDER.includes(String(e)))) throw err(400, 'invalid');
@@ -719,13 +720,40 @@ function catalogItems() {
     const taken = new Map(), rest = [];
     for (const u of group) { if (taken.has(u.edition)) rest.push([u]); else taken.set(u.edition, u); }
     for (const list of [[...taken.values()], ...rest]) {
-      // (a merged work whose sites are in several versions: a tab per version; its main version's tab is the whole
-      // work, `unitKey` its part with only that version's sites, for downloads)
-      const versions = list.flatMap(u => (u._parts ? u._parts.map(p => ({ key: p.edition === u.edition ? u.key : p.key, unitKey: p.key, edition: p.edition, editions: p.editions, chapters: p.chapters, sources: p.sources.map(x => x.name) }))
-        : [{ key: u.key, edition: u.edition, editions: u.editions, chapters: u.chapters, sources: u.sources.map(x => x.name) }]))
-        .sort((a, b) => editionRank(a.edition) - editionRank(b.edition));
-      for (const u of list) { u.versions = versions; byKey.set(u.key, u); for (const p of u._parts || []) { p.versions = versions; byKey.set(p.key, p); } }
       const main = list[0];
+      // One tab per version, with every site of that version: a merged work's sites in several versions (its
+      // parts) and works listed as its versions by their titles ("Work (Colored)") together. Each tab is the
+      // version's own sites and chapters (`unitKey`: what a download job takes for it); its link, the work's key
+      // for the main version, else the version's own work's (or part's) key
+      const byEd = new Map();
+      for (const u of list) for (const p of u._parts || [u]) { if (!byEd.has(p.edition)) byEd.set(p.edition, []); byEd.get(p.edition).push(p); }
+      const pieceOf = new Map();
+      for (const [e, ps] of byEd) {
+        let piece = ps[0];
+        if (ps.length > 1) {
+          const ms = ps.flatMap(p => p._members);
+          piece = Object.assign(makeItem(ms[0], ms, null), { key: main.key + '~' + e, groupId: null, _part: true });
+        }
+        pieceOf.set(e, piece);
+      }
+      const versions = [...pieceOf].map(([e, p]) => ({ key: e === main.edition ? main.key : p.key, unitKey: p.key, edition: e, editions: p.editions, chapters: p.chapters, sources: p.sources.map(x => x.name) }))
+        .sort((a, b) => editionRank(a.edition) - editionRank(b.edition));
+      // Every version shows the work's metadata (the main version's: cover, genres and tags, summary…); only its
+      // version tag, sites and chapters are its own
+      const shared = { title: main.title, altTitles: main.altTitles, type: main.type, status: main.status, year: main.year, authors: main.authors, genres: main.genres,
+        summary: main.summary || (list.find(u => u.summary) || {}).summary || '' };
+      const withCover = main.cover ? main : list.find(u => u.cover);
+      Object.assign(shared, { cover: Boolean(withCover), coverKey: (withCover || main).coverKey });
+      const all = new Set(list.concat(list.flatMap(u => u._parts || []), [...pieceOf.values()]));
+      for (const x of all) {
+        x.versions = versions;
+        if (x !== main) Object.assign(x, shared);
+        byKey.set(x.key, x);
+        const view = pieceOf.get(x.edition);
+        if (view && view !== x) x._view = view;
+      }
+      if (shared.summary && !main.summary) main.summary = shared.summary;
+      if (withCover && withCover !== main) Object.assign(main, { cover: true, coverKey: withCover.coverKey });
       // The work as listed: its main version, found by any version's titles and sources
       main._text = null;
       main._allTitles = [...new Set(list.flatMap(u => [u.title].concat(u._titles || u.altTitles)))];
@@ -824,7 +852,7 @@ function makeItem(primary, members, groupId) {
     chapters: Math.max(0, ...members.map(m => m.chapterCount || 0)), lastChapter: members.map(m => m.lastChapter).filter(Boolean).sort((a, b) => parseFloat(b) - parseFloat(a))[0] || null,
     updatedAt: members.map(m => m.lastChapterAt || m.detailAt || m.addedAt || '').sort().pop() || null,
     inLibrary: lib ? { seriesId: lib.seriesId, by: lib.by, title: db.series[lib.seriesId] ? store.seriesMeta(db.series[lib.seriesId]).title : '' } : null,
-    _text: null
+    _text: null, _members: members
   };
 }
 const searchable = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -883,7 +911,7 @@ function list(q) {
   const offset = Math.max(0, Number(q.offset) || 0), limit = Math.min(200, Math.max(1, Number(q.limit) || 60));
   return { total: items.length, offset, items: items.slice(offset, offset + limit).map(publicItem) };
 }
-const publicItem = it => { const o = Object.assign({}, it); delete o._parts; delete o._part; delete o._text; delete o._loose; delete o._titles; delete o._allTitles; delete o._allSources; return o; };
+const publicItem = it => { const o = Object.assign({}, it); delete o._parts; delete o._part; delete o._members; delete o._view; delete o._text; delete o._loose; delete o._titles; delete o._allTitles; delete o._allSources; return o; };
 const countBy = (items, fn) => { const m = new Map(); for (const it of items) { const v = fn(it); if (v) m.set(v, (m.get(v) || 0) + 1); } return [...m].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count); };
 // The filtered list as a file: CSV (one link column per source) or JSON (everything, with each source's latest chapter)
 function exportList(q, format) {
@@ -937,7 +965,9 @@ function detail(key) {
   catalogItems();
   const it = itemsMemo.byKey.get(key);
   if (!it) throw err(404, 'notFound');
-  const sources = it.sources.map(s => {
+  // (a work whose versions' sites are spread over several entries: this version's sites)
+  const view = it._view || it;
+  const sources = view.sources.map(s => {
     const w = workByKey(s.key) || {};
     const ch = chaptersOf(s.key);
     // (names cleaned again as shown: chapters crawled before the cleaning rules improved get them too)
@@ -954,7 +984,7 @@ function detail(key) {
     for (const s of sources) for (const c of s.chapterList) { const n = parseFloat(c.n); if (Number.isFinite(n) && !have.has(String(n)) && (!nums.has(String(n)) || (nums.get(String(n)).pr && !c.pr))) nums.set(String(n), { n: c.n, t: c.t, u: c.u, source: s.name, pr: Boolean(c.pr) }); }
     missing = { have: have.size, chapters: [...nums.values()].sort((a, b) => parseFloat(a.n) - parseFloat(b.n)) };
   }
-  return Object.assign(publicItem(it), { sources, missing, allChapters: unifiedChapters(sources) });
+  return Object.assign(publicItem(it), { chapters: view.chapters, lastChapter: view.lastChapter, sources, missing, allChapters: unifiedChapters(sources) });
 }
 // Every chapter on any of the work's sources, once per number (or name, without one), with each source's link:
 // [{ n, t, d, pr (premium on every source that has it), links: [{ name, sourceId, u, pr }] }], newest first

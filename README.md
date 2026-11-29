@@ -794,9 +794,11 @@ sites added as **sources**, with its metadata and chapter list.
   administrator opens the work and uses **Change version** (on the page, or on a site's tab of a merged work):
   *From the title* or the versions ticked (none = Regular), for **one site's entry** or all sites of that version.
   It stays when the sites are read again, and the page says "version set by hand (the title says …)". A merged
-  work whose sites end up in different versions stays one work with all its sites (each site's tab shows its
-  version) and gets a tab per version (*Colored* shows only the colored sites); a download job takes each
-  version's chapters from that version's sites only.
+  work whose sites end up in different versions stays one work in the list, with **one tab per version**: each tab
+  has that version's sites and chapters (a merged work's colored site and a separate "Work (Colored)" share the one
+  *Colored* tab). Every version shows the work's own metadata (cover, title, genres and tags, summary); only the
+  version tag after the title, the sites and the chapters change. A download job takes each version's chapters
+  from that version's sites only.
 - **A work's chapters:** tabs over the list — **All chapters** (every chapter of every source once, with a link to
   each source that has it; premium ones marked) and one tab per source.
 - **Changed reading settings are applied to every work:** when a source's selectors, clicks, patterns or kind of

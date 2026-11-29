@@ -316,6 +316,21 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   ok(vmWork && vmWork.sources.length === 2 && vmWork.edition === 'base' && vmWork.versions.length === 3 && vm.item && vm.item.sources.length === 2,
     `works merged by hand stay one work even when their titles say different versions (${vmWork ? vmWork.sources.length : 0} sites, ${vmWork ? vmWork.versions.map(v => v.edition).join(',') : ''})`);
   await call('DELETE', `/api/catalog/merge/${vm.groupId}`);
+  // A merged work with one site set Colored, and "Night Sky (Official Colored)" listed as its colored version too:
+  // one Colored tab with both colored sites
+  {
+    const animKey = night.versions[2].key;
+    const m = (await call('POST', '/api/catalog/merge', { keys: [night.versions[0].key, animKey], primary: night.versions[0].key })).data;
+    await call('PUT', '/api/catalog/work/edition', { key: m.item.key, editions: ['colored'], source: animKey });
+    const w = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(m.item.key)}`)).data.work;
+    const cols = w.versions.filter(v => v.edition === 'colored');
+    const col = cols.length === 1 ? (await call('GET', `/api/catalog/work?key=${encodeURIComponent(cols[0].key)}`)).data.work : null;
+    ok(cols.length === 1 && cols[0].sources.length === 2 && col && col.sources.length === 2 && col.edition === 'colored' && col.title === w.title && col.coverKey === w.coverKey &&
+      (await call('GET', `/api/catalog?source=${vsrc.id}`)).data.total === 1,
+      `one tab per version: the merged work's colored site and the colored work together (${w.versions.map(v => v.edition + ':' + v.sources.length).join(', ')})`);
+    await call('PUT', '/api/catalog/work/edition', { key: m.item.key, editions: 'auto', source: animKey });
+    await call('DELETE', `/api/catalog/merge/${m.groupId}`);
+  }
   await call('DELETE', `/api/catalog/sources/${vsrc.id}`);
   // Several works at once (the source's setting) with as many requests to the site in progress, even when its
   // pages answer faster than the pause (each lane pauses between its own requests; starts staggered)
@@ -490,11 +505,13 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   const colKeyV = mainNow.versions.find(v => v.edition === 'colored').key;
   const colNow = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(colKeyV)}`)).data.work;
   const blueList = (await call('GET', '/api/catalog?q=blue%20moon')).data;
-  ok(oneEd.edition === 'colored' && oneEd.key === det.key && mainNow.sources.length === 2 && mainNow.edition === 'base' && mainNow.sources.find(s => s.key === otherSrc.key).edition === 'colored' &&
-    colNow.sources.length === 1 && colNow.sources[0].key === otherSrc.key && colNow.groupId === mg.groupId && colNow.title === mainNow.title &&
+  ok(oneEd.edition === 'colored' && oneEd.key === det.key && mainNow.edition === 'base' && mainNow.sources.length === 1 && mainNow.sources[0].key !== otherSrc.key &&
+    colNow.sources.length === 1 && colNow.sources[0].key === otherSrc.key && colNow.groupId === mg.groupId && colNow.edition === 'colored' &&
     mainNow.versions.map(v => v.edition).join() === 'base,colored' && mainNow.versions[0].key === det.key && mainNow.versions[0].sources.length === 1 &&
-    blueList.total === 1 && blueList.items[0].sources.length === 2 && !('_parts' in blueList.items[0]),
-    `one site's entry set Colored: still one merged work with both sites, a tab per version (${mainNow.versions.map(v => v.edition + ':' + v.sources.join('+')).join(', ')})`);
+    blueList.total === 1 && blueList.items[0].sources.length === 2 && !('_parts' in blueList.items[0]) && !('_members' in blueList.items[0]),
+    `one site's entry set Colored: still one merged work with both sites, a tab per version with its own sites (${mainNow.versions.map(v => v.edition + ':' + v.sources.join('+')).join(', ')})`);
+  ok(['title', 'coverKey', 'summary', 'status', 'type'].every(f => colNow[f] === mainNow[f]) && colNow.genres.join() === mainNow.genres.join() && colNow.authors.join() === mainNow.authors.join(),
+    'every version shows the work\'s metadata (title, cover, genres and tags, summary…)');
   // Merged again by hand: still one work with both sites (and a version tab each)
   const again = (await call('POST', '/api/catalog/merge', { keys: det.sources.map(s => s.key), primary: det.primaryKey })).data;
   ok(again.item && again.item.sources.length === 2 && (await call('GET', '/api/catalog?q=blue%20moon')).data.total === 1, 'merging it again keeps both sites in one work');
