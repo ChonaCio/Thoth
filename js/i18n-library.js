@@ -3486,6 +3486,7 @@
     "cat.mergedByHand": "Merged by hand",
     "cat.reason.titleAuthor": "Same title “{title}” and author {author}",
     "cat.reason.titleAlt": "Same title “{title}” and other title “{alt}”",
+    "cat.reason.sameSite": "Copies of “{title}” on {source}",
     "cat.split": "Split off",
     "cat.splitHelp": "Makes this source’s entry its own work again (it won’t be merged with these automatically again).",
     "cat.splitDone": "Split off"
@@ -3560,6 +3561,7 @@
     "cat.mergedByHand": "Unidas a mano",
     "cat.reason.titleAuthor": "Mismo título «{title}» y autor {author}",
     "cat.reason.titleAlt": "Mismo título «{title}» y otro título «{alt}»",
+    "cat.reason.sameSite": "Copias de «{title}» en {source}",
     "cat.split": "Separar",
     "cat.splitHelp": "Vuelve a hacer de la entrada de esta fuente una obra propia (no se volverá a unir con estas automáticamente).",
     "cat.splitDone": "Separada"
@@ -3634,6 +3636,7 @@
     "cat.mergedByHand": "Fusionnées à la main",
     "cat.reason.titleAuthor": "Même titre « {title} » et auteur {author}",
     "cat.reason.titleAlt": "Même titre « {title} » et autre titre « {alt} »",
+    "cat.reason.sameSite": "Copies de « {title} » sur {source}",
     "cat.split": "Séparer",
     "cat.splitHelp": "Refait de l’entrée de cette source une œuvre à part (elle ne sera plus fusionnée automatiquement avec celles-ci).",
     "cat.splitDone": "Séparée"
@@ -3708,6 +3711,7 @@
     "cat.mergedByHand": "Von Hand zusammengeführt",
     "cat.reason.titleAuthor": "Gleicher Titel „{title}“ und Autor {author}",
     "cat.reason.titleAlt": "Gleicher Titel „{title}“ und weiterer Titel „{alt}“",
+    "cat.reason.sameSite": "Kopien von „{title}“ auf {source}",
     "cat.split": "Abtrennen",
     "cat.splitHelp": "Macht den Eintrag dieser Quelle wieder zu einem eigenen Werk (er wird mit diesen nicht mehr automatisch zusammengeführt).",
     "cat.splitDone": "Abgetrennt"
@@ -3782,6 +3786,7 @@
     "cat.mergedByHand": "Unidas manualmente",
     "cat.reason.titleAuthor": "Mesmo título “{title}” e autor {author}",
     "cat.reason.titleAlt": "Mesmo título “{title}” e outro título “{alt}”",
+    "cat.reason.sameSite": "Cópias de “{title}” em {source}",
     "cat.split": "Separar",
     "cat.splitHelp": "Faz da entrada desta fonte uma obra própria de novo (não será unida a estas automaticamente outra vez).",
     "cat.splitDone": "Separada"

@@ -2155,7 +2155,8 @@
   }
   // One work as compared: cover, title (link), source, chapters, other titles, authors
   function mergeWorkHtml(w) {
-    var facts = [w.source, t('cat.chapters', { count: w.chapters })].concat(w.lastChapter ? [t('cat.lastChapter', { n: w.lastChapter })] : []).concat(w.type ? [w.type] : []).concat(w.year ? [String(w.year)] : []);
+    // (a site whose chapters aren't read, MangaDex: no chapter count to compare)
+    var facts = [w.source].concat(w.chaptersRead === false ? [] : [t('cat.chapters', { count: w.chapters })]).concat(w.lastChapter && w.chaptersRead !== false ? [t('cat.lastChapter', { n: w.lastChapter })] : []).concat(w.type ? [w.type] : []).concat(w.year ? [String(w.year)] : []);
     return '<span class="merge-thumb">' + (w.cover ? '<img alt="" loading="lazy" src="' + esc(catCover(w.key)) + '" onerror="this.remove()" />' : '') + icon('menu_book') + '</span>' +
       '<span class="merge-row__what"><a href="#catalog/work?key=' + encodeURIComponent(w.key) + '">' + esc(w.title || '—') + '</a>' +
         (w.merged ? ' <span class="badge">' + esc(t('cat.alreadyMerged')) + '</span>' : '') +
@@ -2164,10 +2165,10 @@
         (w.altTitles && w.altTitles.length ? '<span class="muted small merge-row__alt">' + esc(w.altTitles.join(' · ')) + '</span>' : '') +
       '</span>';
   }
-  var MERGE_WHY = { link: 'cat.reason.link', titleAuthor: 'cat.reason.titleAuthor', titleAlt: 'cat.reason.titleAlt', similar: 'cat.reason.similar' };
+  var MERGE_WHY = { link: 'cat.reason.link', titleAuthor: 'cat.reason.titleAuthor', titleAlt: 'cat.reason.titleAlt', sameSite: 'cat.reason.sameSite', similar: 'cat.reason.similar' };
   function mergeWhyText(why) {
     var d = (why && why.detail) || {};
-    return t(MERGE_WHY[why && why.reason] || 'files.reason.title', { title: d.title || '', author: d.author || '', alt: d.alt || '', other: d.other || '' });
+    return t(MERGE_WHY[why && why.reason] || 'files.reason.title', { title: d.title || '', author: d.author || '', alt: d.alt || '', other: d.other || '', source: d.source || '' });
   }
   // Merge suggestions (#catalog/merge) and Saved merges (#catalog/merged): two tabs over the same data
   function catalogMerge(view) {

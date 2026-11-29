@@ -542,7 +542,9 @@ sites added as **sources**, with its metadata and chapter list.
 - **Saved merges tab:** the **merged works** (marked *merged automatically* and why), searchable, where one source's
   entry can be **split off** (also from the work's page) or the whole group separated, and the other corrections
   (works kept apart, suggestions marked *not the same*) with *Undo*; works split apart are never merged
-  automatically again. Both tabs can be **filtered by source** and by chapters.
+  automatically again. Both tabs can be **filtered by source** and by chapters. Works from a site whose chapters
+  aren't read (MangaDex, or a source with chapters turned off) aren't compared by chapters: they show no chapter
+  count and never count as "without chapters".
 - **Merging by hand from the catalog:** *Select* on the Catalog tab turns the cards into checkboxes (once the
   toolbar is scrolled out of sight, a floating *Select* button in the bottom corner starts it from anywhere, also on
   the Library page); pick works,
@@ -573,7 +575,10 @@ sites added as **sources**, with its metadata and chapter list.
   and without bracketed extras (*(Official)*, *[Manhwa]*, *(2019)*). Works whose pages link to the **same entry on
   AniList, MyAnimeList, MangaUpdates, MangaDex, Kitsu or Anime-Planet** are merged automatically (a page linking to
   several entries of one site, like a recommendations list, doesn't count), and those links also match library
-  series. Titles a letter apart (*…Swordmaster's Revenge* / *…Swordmasters Revange*; 10+ characters, 2 letters from
+  series. **One site's copies of a work** (MangaNato lists some works more than once, one copy up to chapter 10,
+  another up to 15) are merged automatically too when they have the same title and version and no different
+  authors or years (*Copies of "…" on …*): one work with every chapter of both copies, the copy with more chapters
+  as its main one. Copies that are really different works can be split off as usual. Titles a letter apart (*…Swordmaster's Revenge* / *…Swordmasters Revange*; 10+ characters, 2 letters from
   18, never different numbers) are **suggested** (*Similar names*). **Manual corrections** on the Merge tab lists
   works kept apart and suggestions marked *Not the same*, each with **Undo**.
 - **Per source (wizard → Crawling):** a **blacklist** of genres or categories, tags and authors (one per line, any

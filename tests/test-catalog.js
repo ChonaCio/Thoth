@@ -88,6 +88,9 @@ const site = http.createServer((req, res) => {
   // Titles with noise and version markers: one work in three versions
   const VER = { a: 'Night Sky (Official) - engsub', b: 'Night Sky [AI ANIMATION]', c: 'Night Sky (Raw) Uncensored - Version Site', d: 'Night Sky (Official Colored)' };
   if (u.pathname === '/ver/list') return send(200, Object.keys(VER).map(k => `<div class="v"><a href="/ver/w/${k}">${VER[k]}</a></div>`).join(''));
+  // One site listing the same work twice, at different points (up to chapter 2, up to chapter 3)
+  if (u.pathname === '/copy/list') return send(200, '<div class="v"><a href="/copy/w/a">Star Road</a></div><div class="v"><a href="/copy/w/b">Star Road</a></div>');
+  if ((m0 = /^\/copy\/w\/([ab])$/.exec(u.pathname))) return send(200, '<h1>Star Road</h1><ul>' + [1, 2, 3].slice(0, m0[1] === 'a' ? 2 : 3).map(n => `<li class="c"><a href="/copy/w/${m0[1]}/${n}">Chapter ${n}</a></li>`).join('') + '</ul>');
   if ((m0 = /^\/ver\/w\/(\w)$/.exec(u.pathname)) && VER[m0[1]]) return send(200, `<h1>${VER[m0[1]]}</h1><ul><li class="c"><a href="/ver/w/${m0[1]}/1">Chapter 1</a></li></ul>`);
   // A chapter list that loads more as it's scrolled: 2 in the page, the rest from a JSON API with a cursor
   if (u.pathname === '/scroll/list') return send(200, '<div class="w"><a href="/scroll/series/blade">Blade</a></div>');
@@ -332,6 +335,19 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     await call('DELETE', `/api/catalog/merge/${m.groupId}`);
   }
   await call('DELETE', `/api/catalog/sources/${vsrc.id}`);
+  // A site with two copies of one work (same title and version): one work with every chapter of both
+  {
+    const csrc = (await call('POST', '/api/catalog/sources', { name: 'Copies Site', type: 'custom', baseUrl: SITE, includeChapters: true, selectors: { listUrl: '/copy/list', item: 'div.v', workTitle: 'h1', chapter: 'li.c' } })).data.source;
+    await call('POST', `/api/catalog/sources/${csrc.id}/crawl`, { mode: 'full' });
+    await crawled(csrc.id);
+    await call('POST', '/api/catalog/merge/auto'); // (as after every crawl; not waiting for the server to notice it ended)
+    const cl = (await call('GET', `/api/catalog?source=${csrc.id}`)).data;
+    const cw = cl.items[0] && (await call('GET', `/api/catalog/work?key=${encodeURIComponent(cl.items[0].key)}`)).data.work;
+    const groups = (await call('GET', `/api/catalog/merged?source=${csrc.id}`)).data;
+    ok(cl.total === 1 && cw && cw.sources.length === 2 && cw.allChapters.length === 3 && cw.groupId,
+      `one site's copies of a work are merged automatically (${cl.total} work(s), ${cw ? cw.sources.length : 0} copies, ${cw ? cw.allChapters.length : 0} chapters; ${JSON.stringify((groups && groups.groups && groups.groups[0] || {}).auto || null)})`);
+    await call('DELETE', `/api/catalog/sources/${csrc.id}`);
+  }
   // Several works at once (the source's setting) with as many requests to the site in progress, even when its
   // pages answer faster than the pause (each lane pauses between its own requests; starts staggered)
   await call('PATCH', `/api/catalog/sources/${madara.id}`, { concurrency: 3 });
@@ -476,6 +492,14 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     const sYes = (await call('GET', '/api/catalog/merge-suggestions?chapters=yes')).data.groups, sNo = (await call('GET', '/api/catalog/merge-suggestions?chapters=no')).data.groups;
     ok(sYes.every(x => x.works.every(w => w.chapters > 0)) && sNo.every(x => x.works.some(w => !w.chapters)) && sYes.some(x => x.key === g.key) === allCh && sNo.some(x => x.key === g.key) === !allCh,
       `merge suggestions filtered by chapters (with: ${sYes.length}, with a work without: ${sNo.length})`);
+    // A site whose chapters aren't read (MangaDex, or chapters turned off): its works' chapters don't count
+    const off = g.works.find(w => w.sourceId === custom.id);
+    await call('PATCH', `/api/catalog/sources/${custom.id}`, { includeChapters: false });
+    const offYes = (await call('GET', '/api/catalog/merge-suggestions?chapters=yes')).data.groups.find(x => x.key === g.key);
+    const offNo = (await call('GET', '/api/catalog/merge-suggestions?chapters=no')).data.groups.find(x => x.key === g.key);
+    await call('PATCH', `/api/catalog/sources/${custom.id}`, { includeChapters: true });
+    ok(off && offYes && offYes.works.length === g.works.length && offYes.works.find(w => w.key === off.key).chaptersRead === false && !offNo && g.works.find(w => w.key === off.key).chaptersRead === true,
+      'a site whose chapters aren\'t read: its works count as having chapters when comparing (kept with "with chapters", not "without")');
   }
   {
     // Certainty (1–99, most certain first), the works counted, and the filters by certainty and by number of works

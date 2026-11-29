@@ -1006,7 +1006,10 @@ function unifiedChapters(sources) {
 /* ---------------- merging the same work found on several sites ---------------- */
 // chapters: 'yes' leaves out the works without chapters (a suggestion needs two that have some), 'no' shows only
 // the suggestions with a work without chapters
-const hasChapters = w => (w.chapterCount || 0) > 0;
+// (a site whose chapters aren't read, MangaDex or one with chapters turned off: its works' chapters say nothing,
+// they count as having them)
+const chaptersRead = w => { const s = db.catalogSources[w.sourceId]; return Boolean(s && s.type !== 'mangadex' && s.includeChapters !== false); };
+const hasChapters = w => !chaptersRead(w) || (w.chapterCount || 0) > 0;
 // How sure it is that two works are the same one, 1–99 (%): the strongest tie between them (the same site entry;
 // the same main title; one's main title among the other's titles; titles in common; titles a letter or two apart),
 // then raised by an author in common or the same year, and lowered by different authors, kinds or years
@@ -1174,7 +1177,9 @@ function splitOff(groupId, key) {
 // Merging without asking, only when it's certain the works are the same:
 //   - the same MangaDex id, or
 //   - the same main title AND an author or another title in common (and not of different kinds: a novel and
-//     its manga share a title and an author).
+//     its manga share a title and an author), or
+//   - the same main title and version on the same site (one site's copies of a work), unless their authors or
+//     years differ.
 // Works separated by an administrator stay apart; titles shared by more than 6 works are too common to tell.
 const personKey = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(' ');
 function sameWork(a, b) {
@@ -1182,6 +1187,12 @@ function sameWork(a, b) {
   const authorsA = new Set((a.authors || []).map(personKey).filter(Boolean));
   const author = (b.authors || []).map(personKey).find(k => k && authorsA.has(k));
   if (author) return { reason: 'titleAuthor', detail: { title: a.title, author: (b.authors || []).find(x => personKey(x) === author) } };
+  // The same work listed twice by one site (MangaNato has copies at different points: one up to chapter 10, one
+  // up to 15): the same main title and version on the same site, without different authors or years
+  const key = names.nameKey(a.title);
+  if (a.sourceId === b.sourceId && key && key === names.nameKey(b.title) && editionKey(a.editions) === editionKey(b.editions) &&
+    !(authorsA.size && (b.authors || []).some(x => personKey(x))) && !(a.year && b.year && Math.abs(a.year - b.year) > 1))
+    return { reason: 'sameSite', detail: { title: a.title, source: (db.catalogSources[a.sourceId] || {}).name || a.sourceId } };
   const mainA = new Set(names.matchKeys(a.title));
   const altA = new Set((a.altTitles || []).flatMap(names.matchKeys).filter(k => k.length > 2 && !mainA.has(k)));
   const alt = (b.altTitles || []).find(t => names.matchKeys(t).some(k => altA.has(k)));
@@ -1244,7 +1255,7 @@ function mergedGroups({ source, chapters = null } = {}) {
 }
 // What the Merge tab shows of a work to compare it: its cover, title, other titles, authors, source, chapters
 const workSummary = m => ({ key: m.key, title: m.title, altTitles: (m.altTitles || []).slice(0, 4), authors: (m.authors || []).slice(0, 3), type: m.type || null, year: m.year || null,
-  source: (db.catalogSources[m.sourceId] || {}).name || m.sourceId, sourceId: m.sourceId, url: m.url, chapters: m.chapterCount || 0, lastChapter: m.lastChapter || null, cover: Boolean(m.cover) });
+  source: (db.catalogSources[m.sourceId] || {}).name || m.sourceId, sourceId: m.sourceId, url: m.url, chapters: m.chapterCount || 0, chaptersRead: chaptersRead(m), lastChapter: m.lastChapter || null, cover: Boolean(m.cover) });
 // Manual corrections that aren't merges: works kept apart (separated or split off) and suggestions marked "not the
 // same" — each can be undone (then they may be suggested, or merged automatically, again)
 function corrections() {
