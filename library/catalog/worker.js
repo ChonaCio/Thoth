@@ -7,7 +7,10 @@
 //   { type: 'stop' } → the crawl in progress saves what it has and ends (resumed by the next full crawl)
 //   { type: 'test', reqId, source, allowLocal } → a few works and the first one's details, nothing saved
 const store = require('./store');
-const { createFetcher } = require('./fetcher');
+const { createFetcher, publicUrl, refererFor } = require('./fetcher');
+const coverfile = require('./coverfile');
+const imagehash = require('./imagehash');
+const COVER_RETRY_MS = 7 * 86400000; // (a cover the site wouldn't give: asked again after a week)
 const { ADAPTERS } = require('./adapters');
 const { sitemapWorks } = require('./sitemap');
 // How a source lists its works: its sitemaps (when detected/set) or the site's own list pages
@@ -287,6 +290,54 @@ async function crawl(msg, send) {
     // (reported every second too, so the requests in progress shown are current even while works are slow)
     const ticker = setInterval(() => report(worksProgress()), 1000);
     try { await Promise.all(Array.from({ length: lanes }, lane)); } finally { clearInterval(ticker); }
+    // 2b. Covers: every work's cover saved now (data/catalog-covers/, where the catalog shows it from: browsing
+    // never fetches it from the site again), with its fingerprint (imagehash.js: the same cover on another site
+    // finds the same work). The same pace and robots.txt rules as the pages; covers saved before (shown while
+    // browsing) only get their fingerprint, read from disk. A cover the site refuses is asked again after a week.
+    if (!run.stop && !aborted && src.saveCovers !== false) {
+      const now = Date.now();
+      const todo = Object.values(works).filter(w => w.cover && (w.coverHashOf !== w.cover) && !(w.coverFailedOf === w.cover && now - Date.parse(w.coverFailedAt || 0) < COVER_RETRY_MS));
+      if (todo.length) {
+        say(`covers: ${todo.length} to save or fingerprint`);
+        stats.covers = 0; stats.coverErrors = 0;
+        let ci = 0, cdone = 0;
+        const coverOf = async w => {
+          const url = w.cover;
+          let file = publicUrl(url, msg.allowLocal) ? await coverfile.read(url) : null;
+          if (!file && publicUrl(url, msg.allowLocal)) {
+            try {
+              // (JPEG or PNG asked first: the formats fingerprints are read from; the Referer a browser would send)
+              const ref = refererFor(w.url || src.baseUrl, url);
+              const r = await ctx.get(url, { accept: 'image/jpeg,image/png;q=0.9,image/*;q=0.5', headers: ref ? { Referer: ref } : {}, noAlternate: true });
+              let type = String(r.type || '').split(';')[0].trim().toLowerCase();
+              if (!/^image\//.test(type)) type = coverfile.sniff(r.buf) || '';
+              if (!type || !r.buf || !r.buf.length || r.buf.length > coverfile.MAX_IMAGE) throw Object.assign(new Error('not an image'), { code: 'notImage' });
+              await coverfile.save(url, r.buf, type);
+              file = { buf: r.buf, type };
+              stats.covers++;
+            } catch (e) {
+              if (e.code === 'stopped') return;
+              stats.coverErrors++;
+              w.coverFailedOf = url; w.coverFailedAt = new Date().toISOString();
+              return;
+            }
+          }
+          w.coverHash = file ? imagehash.hash(file.buf) : null;
+          w.coverHashOf = url;
+          delete w.coverFailedOf; delete w.coverFailedAt;
+        };
+        const coverLane = async () => {
+          while (!run.stop && ci < todo.length) {
+            await coverOf(todo[ci++]);
+            cdone++;
+            if (cdone % 200 === 0 || cdone === todo.length) report({ phase: 'covers', done: cdone, total: todo.length, requestsNow: concurrencyNow() });
+            if (Date.now() - lastFlush > 30000) flush();
+          }
+        };
+        await Promise.all(Array.from({ length: lanes }, coverLane));
+        say(`covers: ${stats.covers} saved, ${todo.length - stats.covers - stats.coverErrors} already saved (fingerprinted), ${stats.coverErrors} not given by the site`);
+      }
+    }
     // 3. A complete full crawl: works the site no longer lists are dropped
     if (!incremental && listingComplete && !run.stop && !aborted) {
       for (const [sid, w] of Object.entries(works)) if (w.seenAt !== runStartedAt) { delete works[sid]; chapters.set(sid, null); stats.removed++; }

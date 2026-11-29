@@ -43,7 +43,7 @@ function madaraWork(slug) {
     <div class="summary__content"><p>About ${w.title}.</p></div>
     <div id="manga-chapters-holder" data-id="${slug}">${w.ajax ? '' : list}</div></body></html>`;
 }
-let m0, imgHits = 0;
+let m0, imgHits = 0, coverHits = 0;
 const site = http.createServer((req, res) => {
   const u = new URL(req.url, SITE);
   hits.push(req.method + ' ' + u.pathname + u.search);
@@ -59,6 +59,11 @@ const site = http.createServer((req, res) => {
   if (u.pathname === '/favicon.png') return send(200, png(16, 16, [10, 200, 10], 4), 'image/png');
   // A slow copy of the list (the crawl lasts long enough to restart the server meanwhile); its works are the Madara ones
   if (u.pathname.startsWith('/slow/')) { setTimeout(() => send(200, u.pathname === '/slow/manga/' ? `<div>${listed().map(madaraItem).join('')}</div>` : '<div></div>'), 400); return; }
+  // Covers: the same picture on two sites (JPEG here, a bigger PNG there) under different titles, and another one
+  if ((m0 = /^\/cv\/([\w.-]+\.(jpg|png))$/.exec(u.pathname))) { coverHits++; return send(200, fs.readFileSync(path.join(__dirname, 'fixtures', 'covers', m0[1])), m0[2] === 'png' ? 'image/png' : 'image/jpeg'); }
+  if (u.pathname === '/cv/list-a') return send(200, '<div class="v"><a href="/cv/w/night">Night Road</a><img src="/cv/star-240.jpg"></div><div class="v"><a href="/cv/w/tree">Lone Tree</a><img src="/cv/other-240.jpg"></div>');
+  if (u.pathname === '/cv/list-b') return send(200, '<div class="v"><a href="/cv/w/hoshi">Hoshi no Michi</a><img src="/cv/star-300.png"></div>');
+  if ((m0 = /^\/cv\/w\/(\w+)$/.exec(u.pathname))) return send(200, `<h1>${{ night: 'Night Road', tree: 'Lone Tree', hoshi: 'Hoshi no Michi' }[m0[1]] || '?'}</h1>`);
   if (u.pathname.startsWith('/img/')) imgHits++;
   if (u.pathname.startsWith('/img/')) return send(200, png(20, 30, [200, 20, 20], 3), 'image/png');
   // Madara: two list pages, then the last page repeats (as such sites do)
@@ -348,6 +353,38 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
       `one site's copies of a work are merged automatically (${cl.total} work(s), ${cw ? cw.sources.length : 0} copies, ${cw ? cw.allChapters.length : 0} chapters; ${JSON.stringify((groups && groups.groups && groups.groups[0] || {}).auto || null)})`);
     await call('DELETE', `/api/catalog/sources/${csrc.id}`);
   }
+  // Covers: fingerprints read from JPEG and PNG without any library (the same picture at other sizes and formats
+  // is a few bits away; another picture far; a blank one or something unreadable has none)
+  {
+    const ih = require('../library/catalog/imagehash');
+    const fx = n => fs.readFileSync(path.join(__dirname, 'fixtures', 'covers', n));
+    const [a, lo, p, x] = ['star-240.jpg', 'star-180-low.jpg', 'star-300.png', 'other-240.jpg'].map(n => ih.hash(fx(n)));
+    ok(a && lo && p && x && ih.distance(a, lo) <= 8 && ih.distance(a, p) <= 8 && ih.distance(a, x) > 20 && ih.distance(p, x) > 20 &&
+      ih._fromGray({ w: 40, h: 60, px: new Float64Array(2400).fill(128) }) === null && ih.hash(Buffer.from('not an image at all, not at all')) === null &&
+      ih.hash(fx('star-240.jpg').subarray(0, 600)) === null && ih.hash(fx('star-240.jpg').subarray(0, 7000)) === null,
+      `cover fingerprints: the same picture close (JPEG/smaller JPEG ${ih.distance(a, lo)}, JPEG/PNG ${ih.distance(a, p)} bits), another far (${ih.distance(a, x)}); blank, garbage, cut off: none`);
+  }
+  // A crawl saves every work's cover (browsing never fetches it from the site) with its fingerprint; works with
+  // the same cover under different titles on two sites are suggested together
+  {
+    const before = coverHits;
+    const sa = (await call('POST', '/api/catalog/sources', { name: 'Covers A', type: 'custom', baseUrl: SITE, includeChapters: false, selectors: { listUrl: '/cv/list-a', item: 'div.v', workTitle: 'h1' } })).data.source;
+    const sb = (await call('POST', '/api/catalog/sources', { name: 'Covers B', type: 'custom', baseUrl: SITE, includeChapters: false, selectors: { listUrl: '/cv/list-b', item: 'div.v', workTitle: 'h1' } })).data.source;
+    for (const s of [sa, sb]) { await call('POST', `/api/catalog/sources/${s.id}/crawl`, { mode: 'full' }); await crawled(s.id); }
+    const kept = ['star-240.jpg', 'other-240.jpg', 'star-300.png'].every(n => fs.existsSync(path.join(DATA, 'catalog-covers', require('crypto').createHash('sha1').update(`${SITE}/cv/${n}`).digest('hex'))));
+    const fetchedByCrawl = coverHits - before;
+    const night = (await call('GET', `/api/catalog?source=${sa.id}&q=night`)).data.items[0];
+    const img = night && await fetch(`${BASE}/api/catalog/cover?key=${encodeURIComponent(night.key)}`, { headers: { Cookie: cookie } });
+    ok(kept && fetchedByCrawl === 3 && img && img.status === 200 && coverHits - before === 3, `a crawl saves every work's cover (${fetchedByCrawl} fetched while crawling); the catalog shows it without asking the site again`);
+    const sugg = (await call('GET', '/api/catalog/merge-suggestions')).data.groups.find(g => g.works.some(w => w.title === 'Night Road'));
+    ok(sugg && sugg.reason === 'cover' && sugg.works.map(w => w.title).sort().join() === 'Hoshi no Michi,Night Road' && sugg.certainty >= 60,
+      `the same cover on two sites, titles in common or not: suggested together (${sugg ? sugg.reason + ', ' + sugg.certainty + '%: ' + sugg.works.map(w => w.title).join(' + ') : 'none'}); another cover isn't`);
+    // A crawl again: covers already saved aren't fetched again
+    const again = coverHits;
+    await call('POST', `/api/catalog/sources/${sa.id}/crawl`, { mode: 'full' }); await crawled(sa.id);
+    ok(coverHits === again, 'crawled again: covers already saved and fingerprinted aren\'t fetched again');
+    for (const s of [sa, sb]) await call('DELETE', `/api/catalog/sources/${s.id}`);
+  }
   // Several works at once (the source's setting) with as many requests to the site in progress, even when its
   // pages answer faster than the pause (each lane pauses between its own requests; starts staggered)
   await call('PATCH', `/api/catalog/sources/${madara.id}`, { concurrency: 3 });
@@ -476,6 +513,24 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     const w1 = await raw(`/api/catalog/work?key=${encodeURIComponent(blue.key)}`); await w1.text();
     const w2 = await raw(`/api/catalog/work?key=${encodeURIComponent(blue.key)}`);
     ok(w2.headers.get('x-thoth-cache') === 'hit' && JSON.parse(await w2.text()).work.title === 'Blue Moon', 'a work page too');
+    // The Merge tab's lists too, until something changes (a dismissed suggestion is gone at once)
+    const s1 = await raw('/api/catalog/merge-suggestions'); const sg = JSON.parse(await s1.text());
+    const s2 = await raw('/api/catalog/merge-suggestions'); await s2.text();
+    const m2 = await raw('/api/catalog/merged'); await m2.text(); const m3 = await raw('/api/catalog/merged');
+    ok(s2.headers.get('x-thoth-cache') === 'hit' && m3.headers.get('x-thoth-cache') === 'hit' && (await raw('/api/catalog/merge-suggestions', bob)).status === 403,
+      `merge suggestions and saved merges asked again come from the cache (${s1.headers.get('x-thoth-cache')} → ${s2.headers.get('x-thoth-cache')})`);
+    if (sg.groups.length) {
+      await call('POST', '/api/catalog/merge-suggestions/dismiss', { key: sg.groups[0].key });
+      const s3 = await raw('/api/catalog/merge-suggestions');
+      ok(!JSON.parse(await s3.text()).groups.some(x => x.key === sg.groups[0].key), 'a suggestion marked "not the same" is gone at once (not an old cached answer)');
+      await call('DELETE', `/api/catalog/corrections/dismissed?key=${encodeURIComponent(sg.groups[0].key)}`);
+    }
+    // The app's own files: compressed, with an ETag; asked again unchanged → 304 without the file
+    const js1 = await new Promise(r => require('http').get(`${BASE}/js/library.js`, { headers: { 'accept-encoding': 'gzip' } }, res => { let n = 0; res.on('data', d => { n += d.length; }); res.on('end', () => r({ res, n })); }));
+    const js2 = await fetch(`${BASE}/js/library.js`, { headers: { 'if-none-match': js1.res.headers.etag } });
+    const size = fs.statSync(path.join(__dirname, '..', 'js', 'library.js')).size;
+    ok(js1.res.statusCode === 200 && js1.res.headers['content-encoding'] === 'gzip' && js1.n < size / 2 && js1.res.headers.etag && js2.status === 304,
+      `app files: gzip (${js1.n} of ${size} bytes), unchanged ones answered 304`);
     const pr = (await call('GET', '/api/processes')).data;
     const kinds = (pr.caches || []).map(c => c.kind);
     ok(kinds.includes('catworks') && kinds.includes('catthumbs') && pr.caches.find(c => c.kind === 'catthumbs').requests >= 2, 'both catalog caches are on the Processes page');

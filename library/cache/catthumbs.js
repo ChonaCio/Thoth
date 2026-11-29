@@ -18,7 +18,8 @@ const DIR = path.join(DATA_DIR, 'cache', 'catalog-covers');
 // Work covers are kept for good (keep: true): data/catalog-covers/, never counted against the cache's disk limit
 // nor emptied with the cache or a clean crawl — a cover already fetched is never fetched again (deleted only when
 // its source is removed: forget). Site icons and anything else stay in the cache folder.
-const KEEP_DIR = path.join(DATA_DIR, 'catalog-covers');
+const coverfile = require('../catalog/coverfile');
+const KEEP_DIR = coverfile.KEEP_DIR; // (the crawl saves covers there too: coverfile.js)
 const keepStats = { files: null, bytes: null, moved: 0 };
 async function keepGet(name) {
   const buf = await fs.promises.readFile(path.join(KEEP_DIR, name)).catch(() => null);
@@ -51,7 +52,7 @@ const MAX_IMAGE = 5 * 1024 * 1024;
 const FAIL_MS = 30 * 60 * 1000;
 const PER_HOST = 4;
 const err = (status, code) => Object.assign(new Error(code), { status, code });
-const nameOf = url => crypto.createHash('sha1').update(url).digest('hex');
+const nameOf = coverfile.nameOf;
 const etagOf = name => `"cc-${name.slice(0, 16)}"`;
 
 let cfg = { memMb: 48, diskMb: 2048, perMin: 30 };
@@ -133,16 +134,7 @@ async function slot(host) {
 }
 // (the Referer: what a browser sends for an image shown on the work's page — refererFor in catalog/fetcher.js)
 // What an image's first bytes say it is (some image servers send "application/octet-stream" or no type at all)
-function sniff(buf) {
-  if (!buf || buf.length < 12) return null;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
-  if (buf.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
-  if (buf.slice(0, 4).toString('latin1') === 'GIF8') return 'image/gif';
-  if (buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
-  if (buf.slice(4, 8).toString('latin1') === 'ftyp' && /^(avif|avis)$/.test(buf.slice(8, 12).toString('latin1'))) return 'image/avif';
-  if (buf[0] === 0 && buf[1] === 0 && buf[2] === 1 && buf[3] === 0) return 'image/x-icon';
-  return null;
-}
+const sniff = coverfile.sniff;
 async function download(url, referer) {
   let u = url;
   for (let hop = 0; hop < 4; hop++) {
@@ -271,6 +263,8 @@ const handlers = {
   },
   stopWarm() { warm.queue.clear(); warm.seen.clear(); return true; },
   configure({ cfg: c }) { configure(c); return true; },
+  // (covers saved by a crawl, outside this process: counted again for the Processes page)
+  async recount() { await keepCount(); return true; },
   // Kept covers no longer needed (their source removed): { urls } → how many were deleted
   async forget({ urls } = {}) {
     let n = 0;

@@ -1,6 +1,7 @@
 // HTTP API for libraries, series, books, pages, reading progress, collections, read lists and search.
 // Every route requires a signed-in user and only returns content from libraries that user may access.
 const fs = require('fs');
+const zlib = require('zlib');
 const os = require('os');
 const path = require('path');
 const store = require('./db');
@@ -524,7 +525,8 @@ function cacheInfo() { const i = worksCache.info(); return Object.assign({ pid: 
 /* The external catalog's answers (its list, filters and work pages: the same for every user) come from the
  * Catalog works cache (cache/catworks.js) while the catalog's data version is the same: the crawled files on disk,
  * merges and settings, the library (catalog.dataVersion). Administrators only, like the routes themselves. */
-const CATALOG_ROUTES = /^\/api\/catalog(\/facets|\/work)?$/;
+// (the Merge tab's lists too: suggestions, saved merges and corrections depend only on the same data)
+const CATALOG_ROUTES = /^\/api\/catalog(\/facets|\/work|\/merge-suggestions|\/merged|\/corrections)?$/;
 // (its fingerprint: the library's and each source's crawled file — the durable part of catalog.dataVersion)
 const catalogSig = () => dataSig() + '|' + String(catalog.dataVersion()).split(':').slice(1).join(':');
 const catalogCache = cacheService('catworks', { label: 'Catalog works', idleMs: 30 * 60 * 1000,
@@ -572,8 +574,17 @@ async function searchWorks(text, user, limit) {
   await ensureSearch();
   return searchCache.call('query', { q: text, libs: store.accessibleLibraries(user).map(l => l.id), limit });
 }
+// (big answers — lists of works — compressed for browsers that take gzip: a fraction of the bytes over a slow link)
 const sendCachedJson = (res, body, hit) => {
-  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Thoth-Cache': hit ? 'hit' : 'miss' });
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Thoth-Cache': hit ? 'hit' : 'miss', Vary: 'Accept-Encoding' };
+  const req = res.req;
+  if (body.length > 16384 && req && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
+    const gz = zlib.gzipSync(body, { level: 4 });
+    res.writeHead(200, Object.assign(headers, { 'Content-Encoding': 'gzip', 'Content-Length': gz.length }));
+    res.end(gz);
+    return true;
+  }
+  res.writeHead(200, headers);
   res.end(body);
   return true;
 };

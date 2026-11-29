@@ -377,6 +377,22 @@ exactly what they were built from (a fingerprint of the library, reading progres
 catalog's crawled files); otherwise they're ignored and built again. The Processes page shows, per cache, what it
 saved and what it took back. (`THOTH_CACHE_SNAPSHOTS=0` turns snapshots off.)
 
+**What's cached for smooth browsing:**
+- *The app's own files* (pages, scripts, styles, translations, icons): kept in the server's memory, compressed once
+  (gzip: the translations go from ~510 KB to ~135 KB), each with an ETag. Browsers check them on every load and get
+  a tiny *304 Not Modified* while they're unchanged; an update is picked up at once.
+- *Lists of works* (library and catalog) and their filters, work pages and Home: the Works and Catalog works caches
+  (ready answers, until the data changes). Big answers (over 16 KB) are sent compressed.
+- *The Merge tab's lists* (suggestions, saved merges, corrections) also come from the Catalog works cache. What
+  the suggestions are worked out from (titles, links, names a letter apart, covers that look alike, certainties) is
+  kept until the crawled works themselves change, so merging or dismissing a suggestion, or changing a filter, is
+  quick (with 50,000 catalog works: ~1 s → a few ms). After every crawl, and 15 s after the server starts
+  (`THOTH_CATALOG_LISTS_DELAY_MS`), the catalog's works and the suggestions are prepared in the background, so the
+  first look at the catalog or the Merge tab doesn't wait.
+- *Images*: library covers (Covers), reader pages (Pages), catalog covers and site icons (Catalog thumbnails; work
+  covers saved on disk while crawling); browsers keep them for a week.
+- *Search*: an index of the library and of the catalog (Search).
+
 ## Run in a container (recommended for headless servers)
 
 Needs Docker with the Compose plugin. Docker restarts the container on server boot
@@ -816,6 +832,18 @@ sites added as **sources**, with its metadata and chapter list.
   the works that come back reuse it); it's deleted only when its source is removed. The works' metadata (titles,
   genres, chapters…) is saved too (`data/catalog/<source>/`), so nothing is fetched again until the next crawl.
   Site icons stay in the thumbnails cache (`data/cache/catalog-covers/`).
+- **Covers are saved while crawling:** after reading the works, a crawl saves the cover of **every** work it
+  doesn't have yet (*Downloading covers* on the Processes page), at the site's pace and following its robots.txt
+  like the pages, so browsing the catalog shows them from disk and never waits on the site. Covers already saved
+  (also ones saved earlier while browsing) aren't fetched again; a cover the site won't give is asked again after
+  a week. JPEG or PNG is asked for first.
+- **Matching works by their covers:** each saved cover gets a fingerprint (a 64-bit perceptual hash of the
+  picture in gray, worked out without any image library from JPEG and PNG; WebP, AVIF and GIF covers are saved but
+  not compared). The same picture at another size, quality or format comes out a few bits apart; different covers
+  about half. Works of the same version whose covers are at most 8 bits apart are **suggested** on the Merge tab
+  (*Same cover*, whatever their titles), and with the same main title they're **merged automatically** (*Same title
+  and the same cover*). A picture 3 or more works of one site share (its "no cover" image) or one that looks like
+  more than 10 others never counts.
 - **Catalog caches** (each its own process, on the Processes page, sizes in Server settings → External catalog):
   - *Catalog works* keeps ready answers for the catalog's list, filters and work pages (default 32 MB). An answer
     counts only while the catalog's data is the same: a crawl writing new works (every 30 s and at the end), a

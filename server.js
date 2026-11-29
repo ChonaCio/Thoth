@@ -248,13 +248,40 @@ const server = http.createServer((req, res) => {
   if (!allowed) {
     res.writeHead(403); return res.end('Forbidden');
   }
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404); return res.end('Not found'); }
-    // no-cache so a reload after installing an update always gets the new files
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
-  });
+  staticFile(file).then(f => {
+    if (!f) { res.writeHead(404); return res.end('Not found'); }
+    // no-cache: the browser asks again each time (a reload after installing an update always gets the new files),
+    // but with the file's ETag: unchanged files are answered "304 Not Modified" without sending them again
+    const headers = { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: f.etag, Vary: 'Accept-Encoding' };
+    const seen = String(req.headers['if-none-match'] || '').split(/\s*,\s*/);
+    if (seen.includes(f.etag)) { res.writeHead(304, headers); return res.end(); }
+    const gz = f.gzip && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+    if (gz) headers['Content-Encoding'] = 'gzip';
+    const body = gz ? f.gzip : f.data;
+    headers['Content-Length'] = body.length;
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }, () => { res.writeHead(404); res.end('Not found'); });
 });
+
+// The app's own files (pages, scripts, styles, translations, icons), kept in memory: read once (again when a
+// file changes on disk: an update), compressed once for browsers that take gzip, with an ETag from their content
+const staticCache = new Map(); // file → { mtimeMs, size, data, gzip, etag }
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.txt', '.webmanifest', '.map']);
+async function staticFile(file) {
+  let st;
+  try { st = await fs.promises.stat(file); } catch { return null; }
+  if (!st.isFile()) return null;
+  const c = staticCache.get(file);
+  if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c;
+  const data = await fs.promises.readFile(file);
+  const etag = '"s-' + require('crypto').createHash('sha1').update(data).digest('hex').slice(0, 20) + '"';
+  const gzip = COMPRESSIBLE.has(path.extname(file).toLowerCase()) && data.length > 1024 ? require('zlib').gzipSync(data, { level: 9 }) : null;
+  const entry = { mtimeMs: st.mtimeMs, size: st.size, data, gzip, etag };
+  if (staticCache.size > 500) staticCache.clear();
+  staticCache.set(file, entry);
+  return entry;
+}
 
 function networkUrls() {
   if (HOST !== '0.0.0.0' && HOST !== '::') return [`http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${PORT}`];

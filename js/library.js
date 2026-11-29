@@ -2165,7 +2165,7 @@
         (w.altTitles && w.altTitles.length ? '<span class="muted small merge-row__alt">' + esc(w.altTitles.join(' · ')) + '</span>' : '') +
       '</span>';
   }
-  var MERGE_WHY = { link: 'cat.reason.link', titleAuthor: 'cat.reason.titleAuthor', titleAlt: 'cat.reason.titleAlt', sameSite: 'cat.reason.sameSite', similar: 'cat.reason.similar' };
+  var MERGE_WHY = { link: 'cat.reason.link', titleAuthor: 'cat.reason.titleAuthor', titleAlt: 'cat.reason.titleAlt', sameSite: 'cat.reason.sameSite', cover: 'cat.reason.cover', titleCover: 'cat.reason.titleCover', similar: 'cat.reason.similar' };
   function mergeWhyText(why) {
     var d = (why && why.detail) || {};
     return t(MERGE_WHY[why && why.reason] || 'files.reason.title', { title: d.title || '', author: d.author || '', alt: d.alt || '', other: d.other || '', source: d.source || '' });

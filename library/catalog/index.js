@@ -387,8 +387,11 @@ function pumpCrawls() {
       if (!first) console.log(`[catalog] crawl of "${db.catalogSources[id].name}" ${p.status}${p.error ? `: ${p.error}` : ''}`);
       // Its covers fetched ahead (the ones not in the thumbnails cache yet)
       if (!first) warmCovers([id]);
+      // (covers the crawl saved: counted again by the thumbnails cache, when it's open)
+      if (!first && thumbs.info().pid) thumbs.call('recount').catch(() => {});
       // New works may be the same as others: merge the certain ones (also once at startup)
       if (!first || !autoMergedAtStart) { autoMergedAtStart = true; try { autoMerge(); } catch (e) { console.error('[catalog] automatic merge:', e.message); } }
+      warmLists();
     }
   }
   clearTimeout(pumpTimer);
@@ -551,6 +554,8 @@ function startSchedule() {
   clearTimeout(warmTimer);
   warmTimer = setTimeout(() => warmCovers(Object.keys(db.catalogSources)), Math.max(0, Number(process.env.THOTH_CATALOG_WARM_DELAY_MS) || 60000));
   warmTimer.unref();
+  // (and the catalog's lists prepared a little after starting: the first look at them doesn't wait)
+  warmLists(Math.max(0, Number(process.env.THOTH_CATALOG_LISTS_DELAY_MS) || 15000));
 }
 let warmTimer = null;
 function checkSchedule() {
@@ -594,9 +599,28 @@ function sourceWorks(id) {
       rawAltTitles: w.rawAltTitles || w.altTitles || [], altTitles: alt });
   });
   loaded.set(id, { mtime, list, byKey: null });
-  catalogVersion++;
+  catalogVersion++; worksGen++;
   return list;
 }
+// After a crawl (and once at startup): the catalog's works and the merge suggestions' ties worked out now, in the
+// background, so the first look at the catalog or the Merge tab doesn't wait for them (they're built once per
+// change of the works; what the pages ask is then quick, and kept by the Catalog works cache)
+let listsTimer = null;
+function warmLists(delayMs = 3000) {
+  clearTimeout(listsTimer);
+  listsTimer = setTimeout(() => {
+    if (!Object.keys(db.catalogSources).length) return;
+    const t0 = Date.now();
+    try { catalogItems(); mergeSuggestions({ limit: 1 }); } catch (e) { return console.error('[catalog] preparing the lists:', e.message); } // (with every suggestion's certainty)
+    if (Date.now() - t0 > 500) console.log(`[catalog] works and merge suggestions prepared (${Date.now() - t0} ms)`);
+  }, delayMs);
+  listsTimer.unref();
+}
+// The works' own version: moves only when a source's works are read again (its file changed, or titles and versions
+// worked out again) or sources come and go — not with merges or settings. What's worked out from the works alone
+// (merge suggestions' ties, covers that look alike) is kept for as long as it stays the same.
+let worksGen = 0;
+const worksVersion = () => worksGen + ':' + Object.keys(db.catalogSources).join(',');
 // The catalog's data version, for cached answers (the works cache process): the library's and the settings'
 // generation (merges, sources, title clean-up, blacklists: all saved with saveLibrary) and each source's crawled
 // file as it is on disk now (a crawl writes it with its chapters every 30 s and at the end). Not catalogVersion:
@@ -1013,6 +1037,49 @@ const hasChapters = w => !chaptersRead(w) || (w.chapterCount || 0) > 0;
 // How sure it is that two works are the same one, 1–99 (%): the strongest tie between them (the same site entry;
 // the same main title; one's main title among the other's titles; titles in common; titles a letter or two apart),
 // then raised by an author in common or the same year, and lowered by different authors, kinds or years
+// Covers that look the same: the fingerprints a crawl worked out (imagehash.js) at most COVER_NEAR bits apart.
+// Found through 6 bands of their bits (two fingerprints up to 5 bits apart always share one band exactly; most up
+// to 8 do), only works of the same version. Not matches: a fingerprint 3+ works of one site share (that site's
+// "no cover" picture), and a cover like more than 10 others (a generic picture)
+const COVER_NEAR = 8;
+const BANDS = [0, 11, 22, 33, 44, 54, 64];
+let coverMemo = { ver: null, near: new Map() };
+const pop32 = n => { n -= (n >>> 1) & 0x55555555; n = (n & 0x33333333) + ((n >>> 2) & 0x33333333); return (((n + (n >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
+function coverMatches(works) {
+  // (worked out again only when the works themselves changed: a source's file read again, sources added or removed)
+  const ver = worksVersion() + ':' + works.length;
+  if (coverMemo.ver === ver) return coverMemo.near;
+  const fresh = works.filter(w => w.coverHash && w.coverHashOf === w.cover && /^[0-9a-f]{16}$/.test(w.coverHash));
+  const perSite = new Map();
+  for (const w of fresh) { const k = w.sourceId + ' ' + w.coverHash; perSite.set(k, (perSite.get(k) || 0) + 1); }
+  const usable = fresh.filter(w => perSite.get(w.sourceId + ' ' + w.coverHash) < 3);
+  const buckets = new Map();
+  // (each fingerprint as two numbers once, by index: comparing two is then a couple of bit counts)
+  const hi = new Uint32Array(usable.length), lo = new Uint32Array(usable.length);
+  usable.forEach((w, n) => {
+    const h = hi[n] = parseInt(w.coverHash.slice(0, 8), 16) >>> 0, l = lo[n] = parseInt(w.coverHash.slice(8), 16) >>> 0;
+    const b = h.toString(2).padStart(32, '0') + l.toString(2).padStart(32, '0');
+    const ed = editionKey(w.editions);
+    for (let i = 0; i < 6; i++) { const k = i + ':' + ed + ':' + b.slice(BANDS[i], BANDS[i + 1]); let list = buckets.get(k); if (!list) buckets.set(k, list = []); list.push(n); }
+  });
+  const near = new Map();
+  const link = (a, b) => { if (!near.has(a.key)) near.set(a.key, new Set()); near.get(a.key).add(b.key); };
+  for (const list of buckets.values()) {
+    if (list.length < 2 || list.length > 400) continue;
+    for (let i = 0; i < list.length; i++) {
+      const x = list[i], ah = hi[x], al = lo[x];
+      for (let j = i + 1; j < list.length; j++) {
+        const y = list[j];
+        if (pop32((ah ^ hi[y]) >>> 0) + pop32((al ^ lo[y]) >>> 0) <= COVER_NEAR && usable[x].key !== usable[y].key) { link(usable[x], usable[y]); link(usable[y], usable[x]); }
+      }
+    }
+  }
+  for (const [k, set] of near) if (set.size > 10) { near.delete(k); for (const o of set) { const s = near.get(o); if (s) s.delete(k); } }
+  for (const [k, set] of near) if (!set.size) near.delete(k);
+  coverMemo = { ver, near };
+  return near;
+}
+const coverNear = (a, b) => { const s = coverMemo.near.get(a.key); return Boolean(s && s.has(b.key)); };
 function pairCertainty(a, b) {
   if (siteIds(a).some(id => siteIds(b).includes(id))) return 99;
   const keys = t => names.matchKeys(t).filter(k => k.length > 2);
@@ -1021,6 +1088,8 @@ function pairCertainty(a, b) {
   const some = (set, other) => [...set].some(k => other.has(k));
   let s = some(mainA, mainB) ? 80 : some(mainA, altB) || some(mainB, altA) ? 72 : some(altA, altB) ? 60
     : names.nearNames(names.nameKey(a.title), names.nameKey(b.title)) ? 55 : 35;
+  // (the same cover: as strong as a title in common; with a title tie too, stronger)
+  if (coverNear(a, b)) s = Math.max(s, 70) + (s >= 55 ? 10 : 0);
   const pa = new Set((a.authors || []).map(personKey).filter(Boolean)), pb = (b.authors || []).map(personKey).filter(Boolean);
   if (pa.size && pb.length) s += pb.some(k => pa.has(k)) ? 15 : -15;
   if (a.type && b.type && a.type !== b.type) s -= 25;
@@ -1033,12 +1102,14 @@ function groupCertainty(members) {
 }
 const SIZE_FILTER = { '2': n => n === 2, '3': n => n === 3, '4': n => n >= 4 };
 // certainty: the lowest certainty shown (%); works: '2', '3' or '4' (4 or more) works in the suggestion
-function mergeSuggestions({ limit = 200, source = null, chapters = null, certainty = null, works: size = null } = {}) {
+// The works that may be the same, worked out from the works alone (titles, links, near names, covers): kept until
+// the works change (worksVersion), so merging, dismissing or filtering only does the quick part below.
+// → { ver, groups: [{ root, all: [works], why }], sure: Map(members' keys → certainty) }
+let suggestMemo = { ver: null };
+function suggestionGroups() {
   const works = allWorks();
-  const minSure = Math.max(0, Math.min(99, parseInt(certainty, 10) || 0));
-  const dismissed = new Set(db.catalogMerges.dismissed || []);
-  const apart = apartSet();
-  const grouped = new Set(Object.values(db.catalogMerges.groups).flatMap(g => g.keys));
+  const ver = worksVersion() + ':' + works.length;
+  if (suggestMemo.ver === ver) return suggestMemo;
   const parent = new Map(works.map(w => [w.key, w.key]));
   const find = k => { while (parent.get(k) !== k) { parent.set(k, parent.get(parent.get(k))); k = parent.get(k); } return k; };
   const why = new Map();
@@ -1063,6 +1134,13 @@ function mergeSuggestions({ limit = 200, source = null, chapters = null, certain
       add('similar', [ka, kb].sort().join('~'), a.key, { title: a.title, other: b.title }); add('similar', [ka, kb].sort().join('~'), b.key, { title: a.title, other: b.title });
     }
   }
+  // Covers that look the same (fingerprints from the crawls)
+  const workOf = new Map(works.map(w => [w.key, w]));
+  for (const [k, set] of coverMatches(works)) for (const o of set) {
+    if (k > o) continue;
+    const a = workOf.get(k), b = workOf.get(o);
+    add('cover', k + '~' + o, k, { title: a.title, other: b.title }); add('cover', k + '~' + o, o, { title: a.title, other: b.title });
+  }
   for (const [k, e] of keys) {
     if (e.keys.length < 2 || e.keys.length > 12) continue;
     const reason = k.split('\0')[0];
@@ -1070,14 +1148,27 @@ function mergeSuggestions({ limit = 200, source = null, chapters = null, certain
       const ra = find(e.keys[0]), rb = find(e.keys[i]);
       if (ra !== rb) parent.set(rb, ra);
       const r = find(e.keys[0]);
-      const rank = x => ({ link: 0, title: 1, similar: 2 })[x];
+      const rank = x => ({ link: 0, title: 1, cover: 2, similar: 3 })[x];
       if (!why.has(r) || rank(reason) < rank(why.get(r).reason)) why.set(r, { reason, detail: e.detail });
     }
   }
-  const groups = new Map();
-  for (const w of works) { const r = find(w.key); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(w); }
+  const byRoot = new Map();
+  for (const w of works) { const r = find(w.key); if (!byRoot.has(r)) byRoot.set(r, []); byRoot.get(r).push(w); }
+  const groups = [];
+  for (const [root, all] of byRoot) if (all.length > 1) groups.push({ root, all, why: why.get(root) || { reason: 'title', detail: {} } });
+  suggestMemo = { ver, groups, sure: new Map() };
+  return suggestMemo;
+}
+function mergeSuggestions({ limit = 200, source = null, chapters = null, certainty = null, works: size = null } = {}) {
+  const base = suggestionGroups();
+  const minSure = Math.max(0, Math.min(99, parseInt(certainty, 10) || 0));
+  const dismissed = new Set(db.catalogMerges.dismissed || []);
+  const apart = apartSet();
+  const grouped = new Set(Object.values(db.catalogMerges.groups).flatMap(g => g.keys));
+  // (a group's certainty: worked out once per set of works)
+  const sureOf = members => { const k = members.map(m => m.key).join(','); if (!base.sure.has(k)) base.sure.set(k, groupCertainty(members)); return base.sure.get(k); };
   const out = [];
-  for (const [root, all] of groups) {
+  for (const { all, why } of base.groups) {
     if (chapters === 'no' && all.every(hasChapters)) continue;
     const members = chapters === 'yes' ? all.filter(hasChapters) : all;
     // Only works not merged yet, from at least two different entries
@@ -1090,17 +1181,19 @@ function mergeSuggestions({ limit = 200, source = null, chapters = null, certain
     // Works an administrator separated aren't suggested together again
     if (members.every((m, i) => members.every((o, j) => i === j || apart.has(pairKey(m.key, o.key)) || (grouped.has(m.key) && grouped.has(o.key))))) continue;
     if (size && SIZE_FILTER[size] && !SIZE_FILTER[size](members.length)) continue;
-    const sure = groupCertainty(members);
+    const sure = sureOf(members);
     if (minSure && sure < minSure) continue;
-    const lib = members.map(libraryMatch).find(Boolean);
-    out.push(Object.assign({ key, certainty: sure, primary: members.slice().sort((a, b) => (b.chapterCount || 0) - (a.chapterCount || 0))[0].key,
-      inLibrary: lib ? { seriesId: lib.seriesId, title: db.series[lib.seriesId] ? store.seriesMeta(db.series[lib.seriesId]).title : '' } : null,
-      works: members.map(m => Object.assign(workSummary(m), { merged: grouped.has(m.key) })) },
-    why.get(root) || { reason: 'title', detail: {} }));
+    out.push({ key, certainty: sure, members, why });
   }
-  // (most certain first)
-  out.sort((a, b) => b.certainty - a.certainty || store.collator.compare(a.works[0].title || '', b.works[0].title || ''));
-  return { total: out.length, works: out.reduce((n, g) => n + g.works.length, 0), groups: out.slice(0, limit) };
+  // (most certain first; only the ones shown get their library match and summaries)
+  out.sort((a, b) => b.certainty - a.certainty || store.collator.compare(a.members[0].title || '', b.members[0].title || ''));
+  const shown = out.slice(0, limit).map(({ key, certainty: sure, members, why }) => {
+    const lib = members.map(libraryMatch).find(Boolean);
+    return Object.assign({ key, certainty: sure, primary: members.slice().sort((a, b) => (b.chapterCount || 0) - (a.chapterCount || 0))[0].key,
+      inLibrary: lib ? { seriesId: lib.seriesId, title: db.series[lib.seriesId] ? store.seriesMeta(db.series[lib.seriesId]).title : '' } : null,
+      works: members.map(m => Object.assign(workSummary(m), { merged: grouped.has(m.key) })) }, why);
+  });
+  return { total: out.length, works: out.reduce((n, g) => n + g.members.length, 0), groups: shown };
 }
 // Works an administrator separated ("a|b", keys sorted): never merged again automatically
 const pairKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
@@ -1179,7 +1272,8 @@ function splitOff(groupId, key) {
 //   - the same main title AND an author or another title in common (and not of different kinds: a novel and
 //     its manga share a title and an author), or
 //   - the same main title and version on the same site (one site's copies of a work), unless their authors or
-//     years differ.
+//     years differ, or
+//   - the same main title and version and the same cover (fingerprints a crawl worked out: coverMatches).
 // Works separated by an administrator stay apart; titles shared by more than 6 works are too common to tell.
 const personKey = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort().join(' ');
 function sameWork(a, b) {
@@ -1193,6 +1287,8 @@ function sameWork(a, b) {
   if (a.sourceId === b.sourceId && key && key === names.nameKey(b.title) && editionKey(a.editions) === editionKey(b.editions) &&
     !(authorsA.size && (b.authors || []).some(x => personKey(x))) && !(a.year && b.year && Math.abs(a.year - b.year) > 1))
     return { reason: 'sameSite', detail: { title: a.title, source: (db.catalogSources[a.sourceId] || {}).name || a.sourceId } };
+  // The same main title and version, and the same cover
+  if (coverNear(a, b)) return { reason: 'titleCover', detail: { title: a.title } };
   const mainA = new Set(names.matchKeys(a.title));
   const altA = new Set((a.altTitles || []).flatMap(names.matchKeys).filter(k => k.length > 2 && !mainA.has(k)));
   const alt = (b.altTitles || []).find(t => names.matchKeys(t).some(k => altA.has(k)));
@@ -1202,6 +1298,7 @@ function sameWork(a, b) {
 function autoMerge() {
   const works = allWorks();
   if (works.length < 2) return 0;
+  coverMatches(works); // (for sameWork: covers that look the same)
   const groups = db.catalogMerges.groups;
   const groupOf = new Map();
   for (const [gid, g] of Object.entries(groups)) for (const k of g.keys) groupOf.set(k, gid);
