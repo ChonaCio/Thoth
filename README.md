@@ -552,7 +552,17 @@ sites added as **sources**, with its metadata and chapter list.
   suggestion (2, 3, 4 or more). **Compare covers** (the *Covers* menu) marks each work *same cover* / *different
   cover* / *no cover* against the others in its suggestion, the same picture matching even when resized or
   recompressed by another site; *Same cover only* or *Different covers only* then shows just those suggestions.
-  The comparison runs in your browser on the covers the server already serves. A suggestion that grouped two works or more can be **split into several merges**
+  The comparison runs in your browser on the covers the server already serves.
+  **Compare a chapter** (on a suggestion; *Compare chapters* for every suggestion shown not compared yet) has the
+  server open one chapter the works all have and compare its pages: the first chapter in common that opens on every
+  site (a locked or missing one is skipped for the next, 3 at most), and only its middle pages (6 from one site,
+  the pages around them on the other), each fingerprinted like covers, or matched byte for byte. A cover, credits
+  or end page a site adds of its own doesn't matter: the pages are lined up at any shift. Works with the same pages
+  (most of the ones compared) are **merged** ("Same pages in chapter N"); otherwise the suggestion shows *the pages
+  are different* or *couldn't tell* (WebP/AVIF pages can only be matched byte for byte; a webtoon cut into strips
+  differently doesn't line up). Only works whose chapters are read are compared (not MangaDex, not a site with
+  chapters turned off). One suggestion at a time, at each site's pace and Access settings; nothing is unlocked.
+  A suggestion that grouped two works or more can be **split into several merges**
   (each work given its merge number, each merge its own main entry; the merges are then kept apart). Picking
   works never redraws the page; what to do is worked out when *Merge* is pressed.
 - **Saved merges tab:** the **merged works** (marked *merged automatically* and why), searchable, where one source's

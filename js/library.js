@@ -2060,6 +2060,58 @@
     d.total = Math.max(0, d.total - 1);
     if (g && d.works != null) d.works = Math.max(0, d.works - g.works.length);
   }
+  // Chapter compare (the server opens one chapter the works have and compares its pages; the same ones are merged):
+  // the suggestions waiting or being compared, followed every 2 s while any is; a finished one shows its results,
+  // and leaves the list when all its works were merged
+  var cmpTimer = null;
+  var onMergeTab = function () { var r = A().parseRoute(); return r.name === 'catalog' && r.param === 'merge'; };
+  function pollCompare() {
+    clearTimeout(cmpTimer);
+    return api('GET', '/api/catalog/merge-suggestions/compare').then(function (r) {
+      var st = catMergeState(), jobs = st.cmpJobs || (st.cmpJobs = {}), changed = false, mergedAny = false;
+      Object.keys(r.jobs || {}).forEach(function (k) {
+        var j = r.jobs[k], before = jobs[k] ? jobs[k].state : null;
+        jobs[k] = j;
+        if (before !== j.state) changed = true;
+        if (j.state !== 'done' || !before || before === 'done') return; // (finished before this page knew of it: in the list already)
+        var g = st.data ? st.data.groups.filter(function (x) { return x.key === k; })[0] : null;
+        if (g) {
+          var res = (j.results || []).map(function (x) { return { a: x.a, b: x.b, r: x.result, n: x.n, matched: x.matched, of: x.of, note: x.note }; });
+          var pk = function (c) { return [c.a, c.b].sort().join('|'); }, seen = {};
+          res.forEach(function (c) { seen[pk(c)] = true; });
+          g.compared = res.concat((g.compared || []).filter(function (c) { return !seen[pk(c)]; }));
+          g.cmpNote = j.note || null;
+        }
+        if (j.merged) {
+          mergedAny = true;
+          A().toast(t('cat.compareMerged', { count: j.merged.length }));
+          if (g && g.works.every(function (w) { return j.merged.indexOf(w.key) !== -1; })) catSuggDone(k);
+          else if (g) g.works.forEach(function (w) { if (j.merged.indexOf(w.key) !== -1) w.merged = true; });
+        }
+      });
+      if (mergedAny) {
+        cache.catalog = null;
+        api('GET', '/api/catalog/merged?' + Store.qs({ source: st.source || undefined, chapters: st.chapters || undefined })).then(function (m) { st.merged = m; if (onMergeTab()) A().renderPage(); }, function () {});
+      }
+      if (changed && onMergeTab()) A().renderPage();
+      var busy = Object.keys(jobs).some(function (k) { return jobs[k].state !== 'done'; });
+      if (busy && onMergeTab()) cmpTimer = setTimeout(pollCompare, 2000);
+    }, function () { if (onMergeTab()) cmpTimer = setTimeout(pollCompare, 5000); });
+  }
+  function compareHtml(g) {
+    var j = (catMergeState().cmpJobs || {})[g.key];
+    if (j && j.state !== 'done') return '<p class="muted small merge-group__cmp" role="status">' + icon('sync') + esc(t(j.state === 'running' ? 'cat.compareRunning' : 'cat.compareQueued')) + '</p>';
+    var src = {};
+    g.works.forEach(function (w) { src[w.key] = w.source; });
+    var lines = (g.compared || []).map(function (c) {
+      var pair = (src[c.a] || '?') + ' ↔ ' + (src[c.b] || '?');
+      var key = c.r === 'same' ? 'cat.compareSame' : c.r === 'different' ? 'cat.compareDiff' : c.n != null ? 'cat.compareUnsure' : 'cat.compareFailed';
+      var why = c.note === 'noCommonChapter' ? t('cat.compareNoCommon') : c.note || '';
+      return '<li class="' + (c.r === 'same' ? 'is-same' : c.r === 'different' ? 'is-diff' : '') + '">' + esc(t(key, { pair: pair, n: c.n, matched: c.matched, of: c.of, why: why })) + '</li>';
+    });
+    if (g.cmpNote === 'noChapters') lines.push('<li>' + esc(t('cat.compareNoChapters')) + '</li>');
+    return lines.length ? '<ul class="merge-group__cmp muted small">' + lines.join('') + '</ul>' : '';
+  }
   // Comparing the covers of a suggestion's works: each cover reduced in the browser to a 64-bit fingerprint
   // (a difference hash over 9×8 averaged cells), so the same picture matches across sites even when resized or
   // recompressed. Two covers are the same within COVER_NEAR differing bits. null: no cover, or a plain one
@@ -2151,7 +2203,11 @@
       api('GET', '/api/catalog/title-cleanup').then(null, function () { return null; }), api('GET', '/api/catalog/corrections').then(null, function () { return null; })]).then(function (r) {
       st.data = r[0]; st.merged = r[1]; if (r[2]) st.sources = r[2].sources; if (r[3]) st.cleanup = r[3]; st.corrections = r[4]; st.choice = {};
       r[0].groups.forEach(function (g) { var inc = {}; g.works.forEach(function (w) { inc[w.key] = true; }); st.choice[g.key] = { primary: g.primary, include: inc }; });
-    }, function (e) { st.error = e; }).then(function () { st.loading = false; if (isCatalogRoute()) A().renderPage(); });
+    }, function (e) { st.error = e; }).then(function () {
+      st.loading = false; if (isCatalogRoute()) A().renderPage();
+      // (chapters being compared, asked earlier or from another page: followed)
+      if (st.data && onMergeTab()) pollCompare();
+    });
   }
   // One work as compared: cover, title (link), source, chapters, other titles, authors
   function mergeWorkHtml(w) {
@@ -2165,10 +2221,10 @@
         (w.altTitles && w.altTitles.length ? '<span class="muted small merge-row__alt">' + esc(w.altTitles.join(' · ')) + '</span>' : '') +
       '</span>';
   }
-  var MERGE_WHY = { link: 'cat.reason.link', titleAuthor: 'cat.reason.titleAuthor', titleAlt: 'cat.reason.titleAlt', sameSite: 'cat.reason.sameSite', cover: 'cat.reason.cover', titleCover: 'cat.reason.titleCover', similar: 'cat.reason.similar' };
+  var MERGE_WHY = { chapter: 'cat.reason.chapter', link: 'cat.reason.link', titleAuthor: 'cat.reason.titleAuthor', titleAlt: 'cat.reason.titleAlt', sameSite: 'cat.reason.sameSite', cover: 'cat.reason.cover', titleCover: 'cat.reason.titleCover', similar: 'cat.reason.similar' };
   function mergeWhyText(why) {
     var d = (why && why.detail) || {};
-    return t(MERGE_WHY[why && why.reason] || 'files.reason.title', { title: d.title || '', author: d.author || '', alt: d.alt || '', other: d.other || '', source: d.source || '' });
+    return t(MERGE_WHY[why && why.reason] || 'files.reason.title', { title: d.title || '', author: d.author || '', alt: d.alt || '', other: d.other || '', source: d.source || '', chapter: d.chapter != null ? d.chapter : '' });
   }
   // Merge suggestions (#catalog/merge) and Saved merges (#catalog/merged): two tabs over the same data
   function catalogMerge(view) {
@@ -2184,6 +2240,7 @@
       '<div class="toolbar"><div class="toolbar__group">' + sourceSel +
         '<button class="btn btn--primary btn--pill" data-lib="cat-merge-check"' + (st.loading ? ' disabled' : '') + '>' + icon('search') + esc(t('files.findDuplicates')) + '</button>' +
         '<button class="btn btn--outline btn--pill" data-lib="cat-merge-auto"' + (st.loading ? ' disabled' : '') + ' title="' + esc(t('cat.autoMergeHelp')) + '">' + icon('collections') + esc(t('cat.autoMerge')) + '</button>' +
+        '<button class="btn btn--outline btn--pill" data-lib="cat-merge-compare-all"' + (st.loading ? ' disabled' : '') + ' title="' + esc(t('cat.compareAllHelp')) + '">' + icon('menu_book') + esc(t('cat.compareAll')) + '</button>' +
         '<a class="btn btn--text btn--small" href="#catalog/merged">' + icon('done_all') + esc(t('cat.savedLink', { count: st.merged ? st.merged.total : '…' })) + '</a>' +
       '</div><div class="toolbar__group">' +
         '<select class="select select--compact" data-lib-change="cat-merge-covers" aria-label="' + esc(t('cat.coversLabel')) + '" title="' + esc(t('cat.coversHelp')) + '">' +
@@ -2217,11 +2274,14 @@
         '<p class="merge-group__why">' + icon('dataset') + '<span>' + esc(mergeWhyText(g)) + '</span>' +
           (sure != null ? ' <span class="badge ' + (sure >= 90 ? 'badge--ok' : sure >= 70 ? '' : 'badge--warn') + '" title="' + esc(t('cat.certaintyHelp')) + '">' + esc(t('cat.certainty', { n: sure })) + '</span>' : '') +
           (g.inLibrary ? ' <a class="badge badge--ok" href="#series/' + g.inLibrary.seriesId + '">' + esc(t('cat.inLibrary')) + '</a>' : '') + '</p>' +
+        compareHtml(g) +
         '<ul class="merge-list">' + g.works.map(function (w) {
           return boardRow(g.key, w.key, { count: g.works.length, keep: w.key === g.primary, include: true, keepLabel: t('cat.primary'), keepTitle: t('cat.primaryTitle'), html: mergeWorkHtml(w) });
         }).join('') + '</ul>' +
         '<div class="merge-actions"><button class="btn btn--primary" data-lib="cat-merge-go" data-board-go data-key="' + esc(g.key) + '">' + icon('collections') + '<span>' + esc(t('cat.mergeN', { count: g.works.length })) + '</span></button>' +
           boardSplitButton() +
+          (g.comparable ? '<button class="btn btn--outline" data-lib="cat-merge-compare" data-key="' + esc(g.key) + '" title="' + esc(t('cat.compareChapterHelp')) + '"' +
+            ((catMergeState().cmpJobs || {})[g.key] && catMergeState().cmpJobs[g.key].state !== 'done' ? ' disabled' : '') + '>' + icon('menu_book') + '<span>' + esc(t('cat.compareChapter')) + '</span></button>' : '') +
           '<button class="btn btn--text" data-lib="cat-merge-dismiss" data-key="' + esc(g.key) + '">' + esc(t('files.notSame')) + '</button></div>' +
       '</section>';
     }).join('') : emptyState('check', t('files.noSuggestionsTitle'), t(st.certainty || st.size ? 'cat.noSuggestionsFiltered' : 'cat.noSuggestions'));
@@ -5307,6 +5367,21 @@
           A().renderPage();
           // (Saved merges: the new ones there too)
           api('GET', '/api/catalog/merged?' + Store.qs({ source: cm.source || undefined, chapters: cm.chapters || undefined })).then(function (r) { cm.merged = r; if (isCatalogRoute()) A().renderPage(); }, function () {});
+        }, function (e) { btn.disabled = false; fail(e); });
+      }
+      case 'cat-merge-compare':
+      case 'cat-merge-compare-all': {
+        var cms = catMergeState(), cjobs = cms.cmpJobs || (cms.cmpJobs = {});
+        // All: the suggestions shown with two works or more that have chapters, not compared yet and not waiting
+        var ckeys = action === 'cat-merge-compare' ? [btn.dataset.key] : (cms.data ? cms.data.groups : []).filter(function (g) {
+          return g.comparable && !(g.compared && g.compared.length) && !(cjobs[g.key] && cjobs[g.key].state !== 'done');
+        }).map(function (g) { return g.key; });
+        if (!ckeys.length) return A().toast(t('cat.compareNone'));
+        btn.disabled = true;
+        return api('POST', '/api/catalog/merge-suggestions/compare', { keys: ckeys }).then(function (r) {
+          ckeys.forEach(function (k) { if (!cjobs[k] || cjobs[k].state === 'done') cjobs[k] = { state: 'queued' }; });
+          if (action === 'cat-merge-compare-all') A().toast(t('cat.compareStarted', { count: r.waiting + (r.running ? 1 : 0) }));
+          A().renderPage(); pollCompare();
         }, function (e) { btn.disabled = false; fail(e); });
       }
       case 'cat-merge-dismiss': {

@@ -70,7 +70,8 @@ async function until(fn, ms = 30000) { const t0 = Date.now(); while (Date.now() 
     ['Solo Leveling (Official Colored)', 'Solo Leveling [colored]'], ['Solo Leveling (Official Manhwa)', 'Solo Leveling'], ['Tower of God [Official Webtoon]', 'Tower of God'],
     ['Berserk (Official Colored Version)', 'Berserk [colored]'], ['Berserk - Official Colored', 'Berserk [colored]'], ['One Piece (Official English Raw)', 'One Piece [raw]'],
     ['Vagabond (Full Color Official Translation)', 'Vagabond [colored]'], ['Vagabond (Official Colored, Uncensored)', 'Vagabond [colored+uncensored]'], ['Solo Leveling Official Colored', 'Solo Leveling [colored]'],
-    ['Dragon Ball (Colorized)', 'Dragon Ball [colored]'], ['Monster (In Color)', 'Monster [colored]'], ['Title (Version 2)', 'Title (Version 2)'], ["Title (Director's Edition)", "Title (Director's Edition)"], ['Re:Zero - Starting Life', 'Re:Zero - Starting Life']];
+    ['Dragon Ball (Colorized)', 'Dragon Ball [colored]'], ['Monster (In Color)', 'Monster [colored]'], ['Berserk (Fan Colored)', 'Berserk [colored]'], ['Berserk [Fan-Colored]', 'Berserk [colored]'], ['Berserk Fan Colored', 'Berserk [colored]'],
+    ['Berserk - Fan Colour', 'Berserk [colored]'], ['Berserk (Fanmade Colored)', 'Berserk [colored]'], ['Fan (Colored)', 'Fan [colored]'],['Title (Version 2)', 'Title (Version 2)'], ["Title (Director's Edition)", "Title (Director's Edition)"], ['Re:Zero - Starting Life', 'Re:Zero - Starting Life']];
   const badTitles = titleCases.filter(([x, want]) => pt(x) !== want).map(([x]) => x + ' → ' + pt(x));
   ok(!badTitles.length && pt('Tower of God - Fake Scans', { sourceNames: ['Fake Scans'] }) === 'Tower of God' && pt('Work (Manga) [MOTION]', { bare: false, noise: false }) === 'Work (Manga) [animated]' &&
     parseTitle('Solo Leveling (Official Manhwa)').kind === 'manhwa' && parseTitle('Work (Official Light Novel)').kind === 'novel' && parseTitle('Work (Raw)').kind === null,

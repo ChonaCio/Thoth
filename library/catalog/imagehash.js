@@ -1,11 +1,12 @@
 'use strict';
-// Covers' fingerprints, for finding the same work on several sites by its cover: a 64-bit "difference hash" of
-// the cover in gray, shrunk to 9×8 (each bit: is this cell darker than the one on its right). The same picture
-// saved at another size or quality gives the same bits, or a few different; different covers differ in ~half.
+// Pictures' fingerprints, for finding the same work on several sites by its cover (and the same chapter by its
+// pages: chaptercompare.js): a 64-bit "perceptual hash" of the picture in gray (its broad shapes: the lowest 8×8
+// frequencies of it shrunk to 32×32). The same picture saved at another size or quality gives the same bits, or a
+// few different; different pictures differ in ~half.
 //   hash(buf) → 16 hex characters, or null (a format it can't read, or a blank picture: a placeholder)
 //   distance(a, b) → how many bits differ (0–64)
 // Read without any library: JPEG (baseline and progressive; only each 8×8 block's average is decoded, which is
-// all a 9×8 fingerprint needs) and PNG. Other formats (WebP, AVIF, GIF) → null. Files are untrusted: sizes are
+// all a 32×32 fingerprint needs) and PNG. Other formats (WebP, AVIF, GIF) → null. Files are untrusted: sizes are
 // checked and anything malformed gives null, never an exception.
 const zlib = require('zlib');
 

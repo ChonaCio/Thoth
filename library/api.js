@@ -954,6 +954,13 @@ async function handle(ctx) {
     if (p === '/api/catalog/merged' && method === 'GET') return send(200, catalog.mergedGroups({ source: q.get('source') || null, chapters: q.get('chapters') || null }));
     if (p === '/api/catalog/merge/auto' && method === 'POST') return send(200, { merged: catalog.autoMerge() });
     if ((m = /^\/api\/catalog\/merge\/([\w-]+)\/split$/.exec(p)) && method === 'POST') return send(200, catalog.splitOff(m[1], String(body.key || '')));
+    // Chapter compare: POST { keys: [suggestion keys] } queues them (one at a time); GET → { running, waiting, jobs }
+    if (p === '/api/catalog/merge-suggestions/compare' && method === 'POST') {
+      const keys = Array.isArray(body.keys) ? body.keys : [body.key];
+      if (!keys.some(k => typeof k === 'string' && k)) throw httpError(400, 'invalid');
+      return send(200, catalog.compareSuggestions(keys));
+    }
+    if (p === '/api/catalog/merge-suggestions/compare' && method === 'GET') return send(200, catalog.compareStatus());
     if (p === '/api/catalog/merge-suggestions/dismiss' && method === 'POST') {
       if (typeof body.key !== 'string' || !body.key) throw httpError(400, 'invalid');
       catalog.dismiss(body.key);

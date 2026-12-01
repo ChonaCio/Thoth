@@ -1187,9 +1187,16 @@ function mergeSuggestions({ limit = 200, source = null, chapters = null, certain
   }
   // (most certain first; only the ones shown get their library match and summaries)
   out.sort((a, b) => b.certainty - a.certainty || store.collator.compare(a.members[0].title || '', b.members[0].title || ''));
+  const cmp = db.catalogMerges.compared || {};
   const shown = out.slice(0, limit).map(({ key, certainty: sure, members, why }) => {
     const lib = members.map(libraryMatch).find(Boolean);
-    return Object.assign({ key, certainty: sure, primary: members.slice().sort((a, b) => (b.chapterCount || 0) - (a.chapterCount || 0))[0].key,
+    // (chapters compared between its works: chapter compare's results)
+    const compared = [];
+    for (let i = 0; i < members.length; i++) for (let j = i + 1; j < members.length; j++) {
+      const c = cmp[pairKey(members[i].key, members[j].key)];
+      if (c) compared.push(Object.assign({ a: members[i].key, b: members[j].key }, c));
+    }
+    return Object.assign({ key, certainty: sure, compared, comparable: members.filter(comparable).length >= 2, primary: members.slice().sort((a, b) => (b.chapterCount || 0) - (a.chapterCount || 0))[0].key,
       inLibrary: lib ? { seriesId: lib.seriesId, title: db.series[lib.seriesId] ? store.seriesMeta(db.series[lib.seriesId]).title : '' } : null,
       works: members.map(m => Object.assign(workSummary(m), { merged: grouped.has(m.key) })) }, why);
   });
@@ -1379,6 +1386,102 @@ function dismiss(key) {
   store.saveLibrary();
 }
 
+/* ---------------- comparing a chapter (merge suggestions) ---------------- */
+// Asked from the Merge tab, for one suggestion or several: the works whose chapters are read (not MangaDex, not a
+// site with chapters turned off) and that have chapters are each compared with the one with the most chapters, on
+// one chapter both have (chaptercompare.js: its middle pages, so a site's own cover or end page doesn't count).
+// The ones found the same are merged with it (automatically, "same pages in chapter N"); "different" and "unsure"
+// are only shown. One suggestion at a time, through the sites' own pace and Access settings; each pair's result
+// is remembered (db.catalogMerges.compared) and shown on the suggestion.
+const chapterCompare = require('./chaptercompare');
+const { createFetcher } = require('./fetcher');
+const cmpQueue = [];
+const cmpJobs = new Map(); // suggestion key → { state: 'queued'|'running'|'done', merged, results, note, at }
+let cmpRunning = null;
+const cmpFetchers = new Map();
+const comparable = w => chaptersRead(w) && (w.chapterCount || 0) > 0;
+const comparedOf = () => (db.catalogMerges.compared || (db.catalogMerges.compared = {}));
+function compareSuggestions(keys) {
+  let queued = 0;
+  for (const key of [...new Set((Array.isArray(keys) ? keys : [keys]).filter(k => typeof k === 'string' && k))].slice(0, 200)) {
+    const members = key.split(',').map(k => workByKey(k)).filter(Boolean);
+    if (members.length < 2) continue;
+    if (cmpRunning === key || cmpQueue.includes(key)) continue;
+    cmpQueue.push(key); cmpJobs.set(key, { state: 'queued', at: new Date().toISOString() }); queued++;
+  }
+  // (the last 300 asked for are kept to be shown)
+  while (cmpJobs.size > 300) { const k = cmpJobs.keys().next().value; if (k === cmpRunning || cmpQueue.includes(k)) break; cmpJobs.delete(k); }
+  pumpCompare();
+  return { queued, waiting: cmpQueue.length, running: cmpRunning };
+}
+function compareStatus() {
+  return { running: cmpRunning, waiting: cmpQueue.length, jobs: Object.fromEntries(cmpJobs) };
+}
+const cmpGet = id => {
+  if (!cmpFetchers.has(id)) {
+    const s = db.catalogSources[id] || {};
+    const adapter = ADAPTERS[s.type] || { defaults: {} };
+    // (as a download does: the source's pause and parallel requests)
+    cmpFetchers.set(id, createFetcher({ gapMs: Math.max(250, Number(s.gapMs) || adapter.defaults.gapMs || 1000), parallel: Math.max(1, Math.min(4, Number(s.concurrency) || 2)), allowLocal: ALLOW_LOCAL,
+      access: Object.assign({ mode: 'auto', home: s.siteUrl || s.baseUrl || '' }, s.access || {}) }));
+  }
+  return cmpFetchers.get(id).get;
+};
+function pumpCompare() {
+  if (cmpRunning || !cmpQueue.length) return;
+  const key = cmpQueue.shift();
+  cmpRunning = key;
+  cmpJobs.set(key, { state: 'running', at: new Date().toISOString() });
+  compareOne(key).then(r => cmpJobs.set(key, Object.assign({ state: 'done', at: new Date().toISOString() }, r)), e => {
+    console.error('[catalog] comparing a chapter:', e.message);
+    cmpJobs.set(key, { state: 'done', note: 'failed', error: e.message, results: [], at: new Date().toISOString() });
+  }).finally(() => {
+    cmpRunning = null;
+    if (cmpQueue.length) return pumpCompare();
+    for (const f of cmpFetchers.values()) f.stop();
+    cmpFetchers.clear();
+  });
+}
+async function compareOne(key) {
+  const members = key.split(',').map(k => workByKey(k)).filter(Boolean);
+  const cands = members.filter(comparable);
+  if (cands.length < 2) return { results: [], note: 'noChapters' };
+  const srcOf = w => Object.assign({ id: w.sourceId }, db.catalogSources[w.sourceId]);
+  const results = [], clusters = [];
+  // The one with the most chapters compared with each of the others; the ones not the same as it, among themselves
+  // the same way (a suggestion of three where one is another work still merges the other two); 10 pairs at most
+  let rest = cands.slice().sort((a, b) => (b.chapterCount || 0) - (a.chapterCount || 0)), pairs = 0;
+  while (rest.length >= 2 && pairs < 10) {
+    const ref = rest[0], same = [ref], left = [];
+    for (const m of rest.slice(1)) {
+      if (pairs >= 10) { left.push(m); continue; }
+      pairs++;
+      const r = await chapterCompare.compareWorks({ chaptersA: chaptersOf(ref.key).chapters, chaptersB: chaptersOf(m.key).chapters, sourceA: srcOf(ref), sourceB: srcOf(m), getFor: cmpGet, allowLocal: ALLOW_LOCAL });
+      results.push(Object.assign({ a: ref.key, b: m.key }, r));
+      comparedOf()[pairKey(ref.key, m.key)] = { r: r.result, n: r.n != null ? r.n : null, matched: r.matched || 0, of: r.of || 0, note: r.note || null, at: new Date().toISOString() };
+      console.log(`[catalog] chapter compared: "${ref.title}" (${srcOf(ref).name}) and "${m.title}" (${srcOf(m).name}): ${r.result}` +
+        (r.n != null ? `, chapter ${r.n}: ${r.matched} of ${r.of} pages found${r.shift ? ` (shifted by ${r.shift})` : ''}` : '') + (r.note ? ` (${r.note})` : ''));
+      if (r.result === 'same') same.push(m); else left.push(m);
+    }
+    if (same.length >= 2) clusters.push({ keys: same.map(w => w.key), n: results.find(r => r.a === ref.key && r.result === 'same').n, title: ref.title });
+    rest = left;
+  }
+  // (at most 5000 pairs remembered)
+  const c = comparedOf(), ks = Object.keys(c);
+  if (ks.length > 5000) for (const k of ks.sort((x, y) => String(c[x].at).localeCompare(String(c[y].at))).slice(0, ks.length - 5000)) delete c[k];
+  // The ones found the same: merged (not works an administrator separated: those stay apart)
+  const apart = apartSet();
+  const merged = [];
+  for (const c of clusters) {
+    const keys = c.keys.filter((k, i) => i === 0 || !apart.has(pairKey(c.keys[0], k)));
+    if (keys.length < 2) continue;
+    const g = Object.values(db.catalogMerges.groups).find(x => x.keys.some(k => keys.includes(k)));
+    merged.push(...merge(keys, g ? g.primary : keys[0], { auto: { reason: 'chapter', detail: { title: c.title, chapter: c.n } } }).keys);
+  }
+  if (!merged.length) { store.saveLibrary(); catalogVersion++; }
+  return { results, merged: merged.length ? [...new Set(merged)] : null };
+}
+
 /* ---------------- covers: the catalog thumbnails cache ---------------- */
 const thumbs = cacheService('catthumbs', { label: 'Catalog thumbnails', idleMs: 10 * 60 * 1000 });
 const thumbCfg = () => { const c = require('../../config').get(); return { memMb: c.catalogThumbMemMb, diskMb: c.catalogThumbDiskMb, perMin: c.catalogThumbsPerMin }; };
@@ -1463,4 +1566,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, cover, info, types, jobs, libraryMatch, pumpCrawls };
+  list, facets, detail, dataVersion, warmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, pumpCrawls };

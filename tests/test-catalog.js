@@ -43,7 +43,25 @@ function madaraWork(slug) {
     <div class="summary__content"><p>About ${w.title}.</p></div>
     <div id="manga-chapters-holder" data-id="${slug}">${w.ajax ? '' : list}</div></body></html>`;
 }
-let m0, imgHits = 0, coverHits = 0;
+let m0, imgHits = 0, coverHits = 0, pgHits = 0;
+// A chapter page: a gray picture of blocks chosen by `seed` (the same seed at another size is the same picture)
+function pagePng(seed, w, h) {
+  let s = [...String(seed)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const rnd = () => { s = (s * 1103515245 + 12345) >>> 0; return s / 4294967296; };
+  const cols = 6, rows = 9, cells = Array.from({ length: cols * rows }, () => Math.floor(rnd() * 256));
+  const raw = Buffer.alloc((w + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw[y * (w + 1) + 1 + x] = cells[Math.floor(y * rows / h) * cols + Math.floor(x * cols / w)];
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(require('zlib').crc32(td) >>> 0); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 0;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', require('zlib').deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+// Chapter compare: "Moon Gate" on three sites. B has the same chapters as A, at another size, with a cover page
+// first and an end page last of its own, and its chapter 1 is gone (404); C is another work under the same title
+const PG_PAGES = {
+  a: n => Array.from({ length: 8 }, (_, i) => `ch${n}-p${i}`),
+  b: n => ['b-cover'].concat(Array.from({ length: 8 }, (_, i) => `ch${n}-p${i}`), ['b-end']),
+  c: n => Array.from({ length: 8 }, (_, i) => `other${n}-p${i}`)
+};
 const site = http.createServer((req, res) => {
   const u = new URL(req.url, SITE);
   hits.push(req.method + ' ' + u.pathname + u.search);
@@ -64,6 +82,17 @@ const site = http.createServer((req, res) => {
   if (u.pathname === '/cv/list-a') return send(200, '<div class="v"><a href="/cv/w/night">Night Road</a><img src="/cv/star-240.jpg"></div><div class="v"><a href="/cv/w/tree">Lone Tree</a><img src="/cv/other-240.jpg"></div>');
   if (u.pathname === '/cv/list-b') return send(200, '<div class="v"><a href="/cv/w/hoshi">Hoshi no Michi</a><img src="/cv/star-300.png"></div>');
   if ((m0 = /^\/cv\/w\/(\w+)$/.exec(u.pathname))) return send(200, `<h1>${{ night: 'Night Road', tree: 'Lone Tree', hoshi: 'Hoshi no Michi' }[m0[1]] || '?'}</h1>`);
+  if ((m0 = /^\/pg\/list-([abc])$/.exec(u.pathname))) return send(200, `<div class="v"><a href="/pg/w/${m0[1]}">Moon Gate</a></div>`);
+  if ((m0 = /^\/pg\/w\/([abc])$/.exec(u.pathname))) return send(200, `<h1>Moon Gate</h1><ul>${[2, 1].map(n => `<li class="c"><a href="/pg/w/${m0[1]}/${n}">Chapter ${n}</a></li>`).join('')}</ul>`);
+  if ((m0 = /^\/pg\/w\/([abc])\/(\d)$/.exec(u.pathname))) {
+    if (m0[1] === 'b' && m0[2] === '1') return send(404, 'gone');
+    return send(200, `<div class="reading-content">${PG_PAGES[m0[1]](m0[2]).map((p, i) => `<img src="/pg/i/${m0[1]}/${m0[2]}/${i}.png">`).join('')}</div>`);
+  }
+  if ((m0 = /^\/pg\/i\/([abc])\/(\d)\/(\d+)\.png$/.exec(u.pathname))) {
+    pgHits++;
+    const seed = PG_PAGES[m0[1]](m0[2])[Number(m0[3])];
+    return seed ? send(200, m0[1] === 'b' ? pagePng(seed, 150, 225) : pagePng(seed, 200, 300), 'image/png') : send(404, 'no');
+  }
   if (u.pathname.startsWith('/img/')) imgHits++;
   if (u.pathname.startsWith('/img/')) return send(200, png(20, 30, [200, 20, 20], 3), 'image/png');
   // Madara: two list pages, then the last page repeats (as such sites do)
@@ -352,6 +381,32 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     ok(cl.total === 1 && cw && cw.sources.length === 2 && cw.allChapters.length === 3 && cw.groupId,
       `one site's copies of a work are merged automatically (${cl.total} work(s), ${cw ? cw.sources.length : 0} copies, ${cw ? cw.allChapters.length : 0} chapters; ${JSON.stringify((groups && groups.groups && groups.groups[0] || {}).auto || null)})`);
     await call('DELETE', `/api/catalog/sources/${csrc.id}`);
+  }
+  // Chapter compare: one chapter all three have that opens on every site (chapter 1 is gone on B: chapter 2), its
+  // middle pages compared; B's own cover and end pages and smaller pages don't matter: A and B are merged, C stays
+  {
+    const ps = [];
+    for (const k of ['a', 'b', 'c']) ps.push((await call('POST', '/api/catalog/sources', { name: 'Pages ' + k.toUpperCase(), type: 'custom', baseUrl: SITE, includeChapters: true, gapMs: 200, concurrency: 3, selectors: { listUrl: `/pg/list-${k}`, item: 'div.v', workTitle: 'h1', chapter: 'li.c' } })).data.source);
+    for (const s of ps) { await call('POST', `/api/catalog/sources/${s.id}/crawl`, { mode: 'full' }); await crawled(s.id); }
+    const sugg = (await call('GET', '/api/catalog/merge-suggestions')).data.groups.find(g => g.works.some(w => w.title === 'Moon Gate'));
+    const before = pgHits;
+    const q = sugg && (await call('POST', '/api/catalog/merge-suggestions/compare', { keys: [sugg.key] })).data;
+    let job = null;
+    await until(async () => { job = (await call('GET', '/api/catalog/merge-suggestions/compare')).data.jobs[sugg.key]; return job && job.state === 'done'; }, 60000);
+    const keyOf = id => sugg.works.find(w => w.sourceId === id).key;
+    const pair = (x, y) => job.results.find(r => [r.a, r.b].sort().join() === [keyOf(x), keyOf(y)].sort().join());
+    const ab = job && pair(ps[0].id, ps[1].id), ac = job && (pair(ps[0].id, ps[2].id) || pair(ps[1].id, ps[2].id));
+    ok(sugg && sugg.works.length === 3 && sugg.comparable && q && q.queued === 1 && job && ab && ab.result === 'same' && ab.n === 2 && ac && ac.result === 'different' &&
+      job.merged && job.merged.sort().join() === [keyOf(ps[0].id), keyOf(ps[1].id)].sort().join(),
+      `chapter compare: the same pages (a site's own cover and end page, other sizes) → merged; another work's → "different" (${job ? JSON.stringify(job.results.map(r => [r.result, r.n, r.matched + '/' + r.of, r.shift, r.note])) : 'not done'})`);
+    // Only some of the chapter's pages were fetched, and the merge says why; the suggestion left shows the results
+    const fetched = pgHits - before;
+    const merged = (await call('GET', `/api/catalog/merged?source=${ps[0].id}`)).data.groups[0];
+    const left = (await call('GET', '/api/catalog/merge-suggestions')).data.groups.find(g => g.works.some(w => w.title === 'Moon Gate'));
+    ok(fetched > 0 && fetched <= 3 * 18 && merged && merged.auto && merged.auto.reason === 'chapter' && merged.auto.detail.chapter === 2 &&
+      left && left.compared.some(c => c.r === 'different') && left.compared.some(c => c.r === 'same'),
+      `only the chapter's middle pages are fetched (${fetched} page images for 3 pairs); the merge is "same pages in chapter 2"; the suggestion still shows the other work's result`);
+    for (const s of ps) await call('DELETE', `/api/catalog/sources/${s.id}`);
   }
   // Covers: fingerprints read from JPEG and PNG without any library (the same picture at other sizes and formats
   // is a few bits away; another picture far; a blank one or something unreadable has none)

@@ -855,6 +855,12 @@ body.is-reading { overflow: hidden; }
 .merge-manual .search-field { flex: none; width: 100%; }
 .merge-group__why { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-weight: 500; }
 .merge-group__why .icon svg { width: 18px; height: 18px; fill: var(--primary); }
+/* chapter compare: its results (or "comparing…") under the reason */
+.merge-group__cmp { margin: 0 0 8px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+p.merge-group__cmp { flex-direction: row; align-items: center; gap: 6px; }
+.merge-group__cmp .icon svg { width: 16px; height: 16px; fill: currentColor; }
+.merge-group__cmp .is-same { color: var(--ok); }
+.merge-group__cmp .is-diff { color: var(--danger); }
 .merge-list, .merge-found { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .merge-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 8px; }
 .merge-row.is-target { background: var(--primary-soft); }

@@ -51,18 +51,19 @@ function preferEnglish(titles) {
  * "Tower of God - Fake Scans"  (the source's name) → Tower of God
  * "One Piece [AI ANIMATION]"                       → One Piece, version animated
  * "Berserk (Raw) Uncensored", "Berserk - Full Colored" → Berserk, versions raw + uncensored / colored
+ * "Berserk (Fan Colored)", "Berserk Fan Colored"   → Berserk, version colored
  * Versions: colored, raw, uncensored, animated (as the library's: "Work (Colored)"). */
 const EDITION_ORDER = ['colored', 'raw', 'uncensored', 'animated'];
 const MARKERS = [
   [/^(?:ai[\s_-]*animation|ai[\s_-]*cc|ai[\s_-]*anime|motion(?:[\s_-]*comics?)?|animated|animation|anime[\s_-]*version)$/i, 'animated'],
-  [/^(?:(?:full|in|digital)?[\s_-]*(?:colou?r(?:ed)?|colou?ri[sz]ed)(?:[\s_-]*(?:version|edition|ver\.?))?)$/i, 'colored'],
+  [/^(?:(?:full|in|digital|fan(?:[\s_-]*made)?)?[\s_-]*(?:colou?r(?:ed)?|colou?ri[sz]ed)(?:[\s_-]*(?:version|edition|ver\.?))?)$/i, 'colored'],
   [/^(?:raws?|raw[\s_-]*(?:scans?|version|edition))$/i, 'raw'],
   [/^(?:uncensored|uncen(?:sored)?)(?:[\s_-]*(?:version|edition|ver\.?))?$/i, 'uncensored'],
   [/^(?:regular|normal|original(?:[\s_-]*version)?|base)$/i, 'base']
 ];
 // Bare words at the end that are versions ("Solo Leveling Raw"): only these, never "base" words (a title may end in "Original")
 // (an "Official" before it goes too: "Solo Leveling Official Colored")
-const BARE_END = /(?:^|[\s\-–—|:,])((?:official[\s_-]+)?(?:(?:full[\s_-]*)?colou?r(?:ed)?|raws?|uncensored|uncen|ai[\s_-]*animation|ai[\s_-]*cc|motion(?:[\s_-]*comics?)?))\s*$/i;
+const BARE_END = /(?:^|[\s\-–—|:,])((?:official[\s_-]+)?(?:(?:full[\s_-]*|fan[\s_-]*)?colou?r(?:ed)?|raws?|uncensored|uncen|ai[\s_-]*animation|ai[\s_-]*cc|motion(?:[\s_-]*comics?)?))\s*$/i;
 // Not part of a title: "(Official)", "[Eng Sub]", " - engsub"…
 const NOISE = /^(?:official(?:[\s_-]*(?:translation|release|english))?|oficial|officiel(?:le)?|offiziell|eng(?:lish)?[\s_-]*sub(?:bed|s)?|engsub|eng|english|en|scans?|scanlations?|webtoons?|manhwa|manga|manhua|webcomics?|comics?|(?:light|web)[\s_-]*novels?|novels?|hd|new|completed?|ongoing|free)$/i;
 // The kind of work a title names ("(Official Manhwa)"): the catalog's types
