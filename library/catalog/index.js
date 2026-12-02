@@ -1159,7 +1159,7 @@ function suggestionGroups() {
   suggestMemo = { ver, groups, sure: new Map() };
   return suggestMemo;
 }
-function mergeSuggestions({ limit = 200, source = null, chapters = null, certainty = null, works: size = null } = {}) {
+function mergeSuggestions({ limit = 200, source = null, chapters = null, certainty = null, works: size = null, raw = false } = {}) {
   const base = suggestionGroups();
   const minSure = Math.max(0, Math.min(99, parseInt(certainty, 10) || 0));
   const dismissed = new Set(db.catalogMerges.dismissed || []);
@@ -1187,6 +1187,7 @@ function mergeSuggestions({ limit = 200, source = null, chapters = null, certain
   }
   // (most certain first; only the ones shown get their library match and summaries)
   out.sort((a, b) => b.certainty - a.certainty || store.collator.compare(a.members[0].title || '', b.members[0].title || ''));
+  if (raw) return out; // (all of them, as found: { key, certainty, members, why })
   const cmp = db.catalogMerges.compared || {};
   const shown = out.slice(0, limit).map(({ key, certainty: sure, members, why }) => {
     const lib = members.map(libraryMatch).find(Boolean);
@@ -1393,29 +1394,75 @@ function dismiss(key) {
 // The ones found the same are merged with it (automatically, "same pages in chapter N"); "different" and "unsure"
 // are only shown. One suggestion at a time, through the sites' own pace and Access settings; each pair's result
 // is remembered (db.catalogMerges.compared) and shown on the suggestion.
+// While any is waiting or being compared, it's a task (Processes → Tasks, kind "compare"): its progress, a log
+// line per pair compared and per merge, and Stop (the ones waiting are dropped; the pair being compared isn't kept).
 const chapterCompare = require('./chaptercompare');
 const { createFetcher } = require('./fetcher');
 const cmpQueue = [];
 const cmpJobs = new Map(); // suggestion key → { state: 'queued'|'running'|'done', merged, results, note, at }
 let cmpRunning = null;
 const cmpFetchers = new Map();
+let cmpTask = null, cmpRun = null, cmpStopping = false;
 const comparable = w => chaptersRead(w) && (w.chapterCount || 0) > 0;
 const comparedOf = () => (db.catalogMerges.compared || (db.catalogMerges.compared = {}));
-function compareSuggestions(keys) {
-  let queued = 0;
-  for (const key of [...new Set((Array.isArray(keys) ? keys : [keys]).filter(k => typeof k === 'string' && k))].slice(0, 200)) {
+const stoppedErr = () => Object.assign(new Error('Stopped'), { code: 'stopped' });
+// The suggestions a "compare them all" takes (the Merge tab's filters, every page): two works or more that have
+// chapters, and two of those (works merged together count as one) never compared with each other
+function uncomparedSuggestions(filters = {}) {
+  const cmp = db.catalogMerges.compared || {};
+  const unitOf = {};
+  for (const [id, g] of Object.entries(db.catalogMerges.groups || {})) for (const k of g.keys || []) unitOf[k] = 'g:' + id;
+  return mergeSuggestions(Object.assign({}, filters, { limit: 0, raw: true })).filter(({ members }) => {
+    const units = new Map();
+    for (const w of members.filter(comparable)) { const u = unitOf[w.key] || w.key; units.set(u, (units.get(u) || []).concat(w.key)); }
+    const us = [...units.values()];
+    for (let i = 0; i < us.length; i++) for (let j = i + 1; j < us.length; j++) {
+      if (!us[i].some(a => us[j].some(b => cmp[pairKey(a, b)]))) return true;
+    }
+    return false;
+  }).map(g => g.key);
+}
+function compareSuggestions(keys, { all = false, filters = {} } = {}) {
+  const list = all ? uncomparedSuggestions(filters) : [...new Set((Array.isArray(keys) ? keys : [keys]).filter(k => typeof k === 'string' && k))].slice(0, 200);
+  const added = [];
+  for (const key of list) {
     const members = key.split(',').map(k => workByKey(k)).filter(Boolean);
     if (members.length < 2) continue;
     if (cmpRunning === key || cmpQueue.includes(key)) continue;
-    cmpQueue.push(key); cmpJobs.set(key, { state: 'queued', at: new Date().toISOString() }); queued++;
+    cmpQueue.push(key); cmpJobs.set(key, { state: 'queued', at: new Date().toISOString() }); added.push(key);
   }
-  // (the last 300 asked for are kept to be shown)
-  while (cmpJobs.size > 300) { const k = cmpJobs.keys().next().value; if (k === cmpRunning || cmpQueue.includes(k)) break; cmpJobs.delete(k); }
+  // (the last 300 asked for are kept to be shown; the waiting ones always)
+  for (const k of [...cmpJobs.keys()]) { if (cmpJobs.size <= 300) break; if (k !== cmpRunning && !cmpQueue.includes(k)) cmpJobs.delete(k); }
+  if (added.length) {
+    if (!cmpTask) {
+      cmpRun = { done: 0, total: 0, pairs: 0, same: 0, different: 0, unsure: 0, merged: 0, current: '' };
+      cmpTask = tasks.start({ kind: 'compare', title: 'Comparing a chapter of merge suggestions', cancel: stopCompare,
+        progress: () => ({ done: cmpRun.done, total: cmpRun.total, percent: Math.floor(cmpRun.done / Math.max(1, cmpRun.total) * 100), detail: cmpRun.current || null }) });
+    }
+    cmpRun.total += added.length;
+    cmpTask.log(`${added.length} suggestion(s) to compare${all ? ' (all the ones not compared yet)' : ''}: ${added.map(k => suggestionTitle(k)).slice(0, 20).join('; ')}${added.length > 20 ? '; …' : ''}`);
+  }
   pumpCompare();
-  return { queued, waiting: cmpQueue.length, running: cmpRunning };
+  return { queued: added.length, waiting: cmpQueue.length, running: cmpRunning, taskId: cmpTask ? cmpTask.id : null };
 }
+const suggestionTitle = key => { const w = workByKey(String(key).split(',')[0]); return w ? `"${w.title}"` : key; };
 function compareStatus() {
-  return { running: cmpRunning, waiting: cmpQueue.length, jobs: Object.fromEntries(cmpJobs) };
+  return { running: cmpRunning, waiting: cmpQueue.length, jobs: Object.fromEntries(cmpJobs), taskId: cmpTask ? cmpTask.id : null };
+}
+// Stop (from the task): the waiting ones dropped (back to not compared), the one being compared ends at its next request
+function stopCompare() {
+  if (!cmpTask) return false;
+  cmpStopping = true;
+  for (const k of cmpQueue.splice(0)) cmpJobs.delete(k);
+  for (const f of cmpFetchers.values()) f.stop();
+  if (!cmpRunning) endCompareTask();
+  return true;
+}
+function endCompareTask() {
+  if (!cmpTask) return;
+  const r = cmpRun;
+  cmpTask.end(cmpStopping ? 'stopped' : 'done', `${r.done} of ${r.total} suggestion(s) compared (${r.pairs} pair(s): ${r.same} the same, ${r.different} different, ${r.unsure} not sure); ${r.merged} work(s) merged`);
+  cmpTask = null; cmpRun = null; cmpStopping = false;
 }
 const cmpGet = id => {
   if (!cmpFetchers.has(id)) {
@@ -1432,20 +1479,31 @@ function pumpCompare() {
   const key = cmpQueue.shift();
   cmpRunning = key;
   cmpJobs.set(key, { state: 'running', at: new Date().toISOString() });
-  compareOne(key).then(r => cmpJobs.set(key, Object.assign({ state: 'done', at: new Date().toISOString() }, r)), e => {
+  if (cmpRun) cmpRun.current = suggestionTitle(key);
+  compareOne(key).then(r => {
+    cmpJobs.set(key, Object.assign({ state: 'done', at: new Date().toISOString() }, r));
+    if (cmpRun) { cmpRun.done++; cmpRun.merged += r.merged ? r.merged.length : 0; }
+  }, e => {
+    // (stopped: back to not compared)
+    if (e.code === 'stopped') { cmpJobs.delete(key); return; }
     console.error('[catalog] comparing a chapter:', e.message);
+    if (cmpTask) cmpTask.log(`${suggestionTitle(key)}: failed: ${e.message}`);
     cmpJobs.set(key, { state: 'done', note: 'failed', error: e.message, results: [], at: new Date().toISOString() });
+    if (cmpRun) cmpRun.done++;
   }).finally(() => {
     cmpRunning = null;
-    if (cmpQueue.length) return pumpCompare();
+    if (cmpRun) cmpRun.current = '';
+    if (cmpQueue.length && !cmpStopping) return pumpCompare();
     for (const f of cmpFetchers.values()) f.stop();
     cmpFetchers.clear();
+    endCompareTask();
   });
 }
 async function compareOne(key) {
   const members = key.split(',').map(k => workByKey(k)).filter(Boolean);
   const cands = members.filter(comparable);
-  if (cands.length < 2) return { results: [], note: 'noChapters' };
+  const log = (...a) => { if (cmpTask) cmpTask.log(...a); };
+  if (cands.length < 2) { log(`${suggestionTitle(key)}: fewer than two of its works have chapters to compare`); return { results: [], note: 'noChapters' }; }
   const srcOf = w => Object.assign({ id: w.sourceId }, db.catalogSources[w.sourceId]);
   const results = [], clusters = [];
   // The one with the most chapters compared with each of the others; the ones not the same as it, among themselves
@@ -1456,11 +1514,17 @@ async function compareOne(key) {
     for (const m of rest.slice(1)) {
       if (pairs >= 10) { left.push(m); continue; }
       pairs++;
+      if (cmpStopping) throw stoppedErr();
       const r = await chapterCompare.compareWorks({ chaptersA: chaptersOf(ref.key).chapters, chaptersB: chaptersOf(m.key).chapters, sourceA: srcOf(ref), sourceB: srcOf(m), getFor: cmpGet, allowLocal: ALLOW_LOCAL });
+      // (stopped while comparing: its requests failed, so what it found isn't kept)
+      if (cmpStopping) throw stoppedErr();
       results.push(Object.assign({ a: ref.key, b: m.key }, r));
       comparedOf()[pairKey(ref.key, m.key)] = { r: r.result, n: r.n != null ? r.n : null, matched: r.matched || 0, of: r.of || 0, note: r.note || null, at: new Date().toISOString() };
-      console.log(`[catalog] chapter compared: "${ref.title}" (${srcOf(ref).name}) and "${m.title}" (${srcOf(m).name}): ${r.result}` +
-        (r.n != null ? `, chapter ${r.n}: ${r.matched} of ${r.of} pages found${r.shift ? ` (shifted by ${r.shift})` : ''}` : '') + (r.note ? ` (${r.note})` : ''));
+      if (cmpRun) { cmpRun.pairs++; cmpRun[r.result === 'same' ? 'same' : r.result === 'different' ? 'different' : 'unsure']++; }
+      const line = `"${ref.title}" (${srcOf(ref).name}) and "${m.title}" (${srcOf(m).name}): ${r.result === 'same' ? 'the same' : r.result === 'different' ? 'different' : 'not sure'}` +
+        (r.n != null ? `, chapter ${r.n}: ${r.matched} of ${r.of} pages found${r.shift ? ` (shifted by ${r.shift})` : ''}` : '') + (r.note ? ` (${r.note})` : '');
+      console.log('[catalog] chapter compared: ' + line);
+      log(line);
       if (r.result === 'same') same.push(m); else left.push(m);
     }
     if (same.length >= 2) clusters.push({ keys: same.map(w => w.key), n: results.find(r => r.a === ref.key && r.result === 'same').n, title: ref.title });
@@ -1476,9 +1540,11 @@ async function compareOne(key) {
     const keys = c.keys.filter((k, i) => i === 0 || !apart.has(pairKey(c.keys[0], k)));
     if (keys.length < 2) continue;
     const g = Object.values(db.catalogMerges.groups).find(x => x.keys.some(k => keys.includes(k)));
-    merged.push(...merge(keys, g ? g.primary : keys[0], { auto: { reason: 'chapter', detail: { title: c.title, chapter: c.n } } }).keys);
-  }
-  if (!merged.length) { store.saveLibrary(); catalogVersion++; }
+    if (g && keys.every(k => g.keys.includes(k))) { log(`"${c.title}": the same ones are merged already`); continue; }
+    const done = merge(keys, g ? g.primary : keys[0], { auto: { reason: 'chapter', detail: { title: c.title, chapter: c.n } } }).keys;
+    merged.push(...done);
+    log(`merged: "${c.title}" on ${keys.map(k => (db.catalogSources[(workByKey(k) || {}).sourceId] || {}).name || k).join(', ')} (same pages in chapter ${c.n})`);
+  }  if (!merged.length) { store.saveLibrary(); catalogVersion++; }
   return { results, merged: merged.length ? [...new Set(merged)] : null };
 }
 

@@ -954,8 +954,14 @@ async function handle(ctx) {
     if (p === '/api/catalog/merged' && method === 'GET') return send(200, catalog.mergedGroups({ source: q.get('source') || null, chapters: q.get('chapters') || null }));
     if (p === '/api/catalog/merge/auto' && method === 'POST') return send(200, { merged: catalog.autoMerge() });
     if ((m = /^\/api\/catalog\/merge\/([\w-]+)\/split$/.exec(p)) && method === 'POST') return send(200, catalog.splitOff(m[1], String(body.key || '')));
-    // Chapter compare: POST { keys: [suggestion keys] } queues them (one at a time); GET → { running, waiting, jobs }
+    // Chapter compare: POST { keys: [suggestion keys] } queues them (one at a time), or { all: true, source, chapters,
+    // certainty, works } every suggestion those filters show (all pages) not compared yet; a task while it runs
+    // (→ { queued, waiting, running, taskId }). GET → { running, waiting, jobs, taskId }
     if (p === '/api/catalog/merge-suggestions/compare' && method === 'POST') {
+      if (body.all === true) {
+        const f = k => (typeof body[k] === 'string' && body[k] ? body[k] : null);
+        return send(200, catalog.compareSuggestions(null, { all: true, filters: { source: f('source'), chapters: f('chapters'), certainty: f('certainty'), works: f('works') } }));
+      }
       const keys = Array.isArray(body.keys) ? body.keys : [body.key];
       if (!keys.some(k => typeof k === 'string' && k)) throw httpError(400, 'invalid');
       return send(200, catalog.compareSuggestions(keys));

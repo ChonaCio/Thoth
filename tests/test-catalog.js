@@ -390,9 +390,17 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     for (const s of ps) { await call('POST', `/api/catalog/sources/${s.id}/crawl`, { mode: 'full' }); await crawled(s.id); }
     const sugg = (await call('GET', '/api/catalog/merge-suggestions')).data.groups.find(g => g.works.some(w => w.title === 'Moon Gate'));
     const before = pgHits;
-    const q = sugg && (await call('POST', '/api/catalog/merge-suggestions/compare', { keys: [sugg.key] })).data;
+    // ("Compare chapters": every suggestion not compared yet, as a task in Processes → Tasks)
+    const q = sugg && (await call('POST', '/api/catalog/merge-suggestions/compare', { all: true })).data;
+    const running = q && q.taskId && (await call('GET', '/api/tasks')).data.running.find(x => x.id === q.taskId);
     let job = null;
     await until(async () => { job = (await call('GET', '/api/catalog/merge-suggestions/compare')).data.jobs[sugg.key]; return job && job.state === 'done'; }, 60000);
+    let task = null;
+    await until(async () => { task = (await call('GET', `/api/tasks/${q.taskId}`)).data.task; return task && task.status !== 'running'; }, 10000);
+    const again = (await call('POST', '/api/catalog/merge-suggestions/compare', { all: true })).data;
+    ok(running && running.kind === 'compare' && running.canStop && task && task.status === 'done' && /1 of 1 suggestion/.test(task.summary) && /2 work\(s\) merged/.test(task.summary) &&
+      task.lines.some(l => /Moon Gate.*the same, chapter 2/.test(l)) && task.lines.some(l => /^.{19} merged: "Moon Gate"/.test(l)) && again && again.queued === 0 && !again.taskId,
+      `chapter compare is a task with its progress and a log line per pair and merge; compared ones aren't taken again (${task ? task.status + ': ' + task.summary : 'no task'}; again ${JSON.stringify(again)})`);
     const keyOf = id => sugg.works.find(w => w.sourceId === id).key;
     const pair = (x, y) => job.results.find(r => [r.a, r.b].sort().join() === [keyOf(x), keyOf(y)].sort().join());
     const ab = job && pair(ps[0].id, ps[1].id), ac = job && (pair(ps[0].id, ps[2].id) || pair(ps[1].id, ps[2].id));
@@ -406,6 +414,17 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     ok(fetched > 0 && fetched <= 3 * 18 && merged && merged.auto && merged.auto.reason === 'chapter' && merged.auto.detail.chapter === 2 &&
       left && left.compared.some(c => c.r === 'different') && left.compared.some(c => c.r === 'same'),
       `only the chapter's middle pages are fetched (${fetched} page images for 3 pairs); the merge is "same pages in chapter 2"; the suggestion still shows the other work's result`);
+    // Stop: the task ends "stopped", the one being compared isn't kept, the waiting ones go back to not compared
+    {
+      const sk = left.key;
+      const q2 = (await call('POST', '/api/catalog/merge-suggestions/compare', { keys: [sk] })).data;
+      const st = q2 && q2.taskId && (await call('POST', `/api/tasks/${q2.taskId}/stop`)).data;
+      let t2 = null;
+      await until(async () => { t2 = (await call('GET', `/api/tasks/${q2.taskId}`)).data.task; return t2 && t2.status !== 'running'; }, 20000);
+      const j2 = (await call('GET', '/api/catalog/merge-suggestions/compare')).data;
+      ok(q2 && q2.queued === 1 && st && t2 && t2.status === 'stopped' && !j2.running && !j2.taskId && !(j2.jobs[sk] && j2.jobs[sk].state !== 'done'),
+        `chapter compare stops from its task (${t2 ? t2.status + ': ' + t2.summary : 'no task'}; ${JSON.stringify(j2.jobs[sk] || null)})`);
+    }
     for (const s of ps) await call('DELETE', `/api/catalog/sources/${s.id}`);
   }
   // Covers: fingerprints read from JPEG and PNG without any library (the same picture at other sizes and formats

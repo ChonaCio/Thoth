@@ -138,6 +138,12 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   const tasksNow = (await call('GET', '/api/tasks')).data;
   const tk = tasksNow && (tasksNow.recent || []).find(x => x.kind === 'download');
   ok(tk && tk.status === 'done' && /2 downloaded/.test(tk.summary), `a task with its log (${tk && tk.summary})`);
+  // The log: the error that made it change site (with the image's address), the change, and why a site was skipped
+  const tlines = tk ? (await call('GET', `/api/tasks/${tk.id}?lines=300`)).data.task.lines : [];
+  const ln = re => tlines.find(l => re.test(l));
+  ok(ln(/ch\. 2: Site A failed: page \d+ of \d+: .+\(http[^)]+\); changing to Site B/) && ln(/ch\. 2: 3 pages from Site B .* after: Site A: page/) &&
+    ln(/ch\. 3: skipping Site A \(premium there\); trying Site B/) && ln(/ch\. 4: locked/),
+    `the log says why it changed site and what went wrong:\n    ${tlines.filter(l => /ch\. [234]/.test(l)).join('\n    ')}`);
   await until(async () => (await call('GET', '/api/catalog?q=moon%20walk')).data.items[0], 5000);
   let seen = null;
   const lib = await until(async () => { const s = (await call('GET', `/api/series?library=${L}&q=moon`)).data; seen = s; const x = s && (s.items || []).find(y => /Moon Walk/.test(y.title || y.workTitle || '')); return x && x.booksCount === 3 && x; }, 20000).catch(() => null);
@@ -159,6 +165,9 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   await finished(q.id);
   const sch = (await call('GET', `/api/downloads/jobs/${q.id}/work?key=${encodeURIComponent(starKey)}`)).data.work.versions[0].chapters[0];
   ok(sch.status === 'done' && sch.source === 'Site B' && sch.width === 200, `best quality: the wider copy (site B, 200 px) over the first site in the order (${sch.source}, ${sch.width}px)`);
+  const qt = ((await call('GET', '/api/tasks')).data.recent || []).find(x => x.kind === 'download' && /"Best"/.test(x.title));
+  const ql = qt ? (await call('GET', `/api/tasks/${qt.id}?lines=100`)).data.task.lines : [];
+  ok(ql.some(l => /best quality: Site A \d+px, Site B 200px → Site B, then Site A \(widest first\)/.test(l)), `best quality: the widths compared and the choice, in the log (${ql.filter(l => /best quality/.test(l)).join(' | ')})`);
 
   // ---- what's on disk already isn't downloaded again (another job put it there) ----
   hits.length = 0;

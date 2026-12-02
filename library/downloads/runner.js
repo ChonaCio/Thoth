@@ -39,6 +39,24 @@ function main() {
     console.log(new Date().toISOString(), line);
     if (run.logFile) try { fs.appendFileSync(run.logFile, new Date().toISOString().replace('T', ' ').slice(0, 19) + ' ' + line + '\n'); } catch { /* best effort */ }
   };
+  // An error as a log line: its message, and what's under it (a network error's "fetch failed" says little alone:
+  // ECONNRESET, ETIMEDOUT, a certificate…)
+  const whyOf = e => {
+    if (!e) return 'unknown error';
+    let s = String(e.message || e);
+    const c = e.cause;
+    if (c && (c.code || c.message) && !s.includes(c.code || c.message)) s += ` (${[c.code, c.message].filter(Boolean).join(': ')})`;
+    return s;
+  };
+  // (a bug, not a site's answer: where it happened too)
+  const bugOf = e => whyOf(e) + (e && e.stack && !e.code && !e.status ? ' at ' + String(e.stack).split('\n').slice(1, 3).map(l => l.trim()).join(' / ') : '');
+  // (a crash of this process: in the task's log too, not only in run.log, and the run marked failed)
+  process.on('uncaughtException', e => {
+    log('the download process crashed:', bugOf(e));
+    try { Object.assign(prog, { status: 'failed', error: 'crashed: ' + whyOf(e), current: [], finishedAt: new Date().toISOString() }); saveState(); save(); } catch { /* as it can */ }
+    process.exit(1);
+  });
+  process.on('unhandledRejection', e => log('an error nothing waited for:', bugOf(e)));
   // One polite fetcher per source (its pace, parallel requests and Access settings; robots.txt of every host asked)
   const fetchers = new Map();
   const fetcherOf = id => {
@@ -57,7 +75,7 @@ function main() {
     if (!src) return { ok: false, note: 'source removed' };
     const get = fetcherOf(link.sourceId).get;
     let r;
-    try { r = await chapterImages({ link, source: src, get }); } catch (e) { return { ok: false, note: e.message, blocked: e.code === 'blocked' }; }
+    try { r = await chapterImages({ link, source: src, get }); } catch (e) { return { ok: false, note: 'chapter page: ' + whyOf(e), blocked: e.code === 'blocked' }; }
     if (r.locked) return { ok: false, locked: true, note: r.locked };
     if (!r.images) return { ok: false, note: r.missing || r.error || 'no pages' };
     const copy = { ok: true, link, src, images: r.images, referer: r.referer || link.u, pages: new Array(r.images.length) };
@@ -68,20 +86,23 @@ function main() {
     }
     return copy;
   }
-  // One page image (a cut-off download tried once more)
-  async function page(copy, i) {
+  // One page image (a cut-off download, a server error or a network error tried once more; the first error logged)
+  async function page(copy, i, label) {
     const url = copy.images[i];
     let last = 'not fetched';
     for (let attempt = 0; attempt < 2; attempt++) {
+      let again = false;
       try {
         const r = await fetcherOf(copy.link.sourceId).get(url, { accept: 'image/avif,image/webp,image/*,*/*;q=0.8', headers: { Referer: refererFor(copy.referer, url) || copy.referer } });
         const c = images.checkPage(r.buf, r.type);
         if (c.ok) return Object.assign(c, { ok: true, buf: r.buf });
         last = c.reason;
-        if (!/cut off|empty/.test(c.reason)) break;
-      } catch (e) { last = e.message; if (e.code === 'blocked' || e.code === 'robots' || (e.status && e.status < 500 && e.status !== 429)) break; }
+        again = /cut off|empty/.test(c.reason);
+      } catch (e) { last = whyOf(e); again = !(e.code === 'stopped' || e.code === 'blocked' || e.code === 'robots' || e.code === 'notPublic' || (e.status && e.status < 500 && e.status !== 429)); }
+      if (!again || attempt) break;
+      if (label) log(`${label}: page ${i + 1} of ${copy.images.length} from ${copy.src.name}: ${last}; trying it once more`);
     }
-    return { ok: false, reason: last };
+    return { ok: false, reason: `${last} (${url})` };
   }
   // Every page of a copy, the site's parallel requests at a time
   async function allPages(copy, label) {
@@ -92,7 +113,7 @@ function main() {
     await Promise.all(Array.from({ length: Math.min(lanes, todo.length) }, async () => {
       while (todo.length && !fail) {
         const i = todo.shift();
-        const p = await page(copy, i);
+        const p = await page(copy, i, label);
         if (!p.ok) { fail = `page ${i + 1} of ${n}: ${p.reason}`; return; }
         copy.pages[i] = p; got++;
         setLabel(label, `${label} · ${got}/${n} from ${copy.src.name}`);
@@ -113,39 +134,48 @@ function main() {
     const notes = [];
     let anyLocked = false;
     const open = [];
+    const nameOf = id => (run.sources[id] || {}).name || id;
+    const premium = [];
     for (const l of ch.links) {
-      const name = (run.sources[l.sourceId] || {}).name || l.sourceId;
-      if (l.pr) { anyLocked = true; notes.push(`${name}: premium`); continue; }
+      if (l.pr) { anyLocked = true; notes.push(`${nameOf(l.sourceId)}: premium`); premium.push(nameOf(l.sourceId)); continue; }
       open.push(l);
     }
+    // (a site skipped because the chapter is premium there, when another can be tried)
+    if (premium.length && open.length) log(`${label}: skipping ${premium.join(', ')} (premium there); trying ${open.map(l => nameOf(l.sourceId)).join(', ')}`);
     // Best quality: each site's copy looked at (its first page), the widest first; else the job's order
     let candidates = [];
     if (run.mode === 'quality' && open.length > 1) {
+      const seen = [];
       for (const l of open) {
         const c = await copyOf(l, true);
-        const name = (run.sources[l.sourceId] || {}).name || l.sourceId;
-        if (c.ok) candidates.push(c); else { if (c.locked) anyLocked = true; notes.push(`${name}: ${c.note}`); }
+        if (c.ok) { candidates.push(c); seen.push(`${nameOf(l.sourceId)} ${c.width || '?'}px`); }
+        else { if (c.locked) anyLocked = true; notes.push(`${nameOf(l.sourceId)}: ${c.note}`); seen.push(`${nameOf(l.sourceId)} not usable (${c.note})`); }
       }
       candidates.sort((a, b) => (b.width || 0) - (a.width || 0));
+      log(`${label}: best quality: ${seen.join(', ')}` + (candidates.length ? ` → ${candidates.map(c => c.src.name).join(', then ')} (widest first)` : ' → no site usable'));
     } else candidates = open;
     let done = null;
-    for (const cand of candidates) {
+    for (let ci = 0; ci < candidates.length; ci++) {
       if (stopping) break;
+      const cand = candidates[ci];
       const copy = cand.images ? cand : await copyOf(cand, false);
-      const name = (run.sources[(cand.link || cand).sourceId] || {}).name || (cand.link || cand).sourceId;
-      if (!copy.ok) { if (copy.locked) anyLocked = true; notes.push(`${name}: ${copy.note}`); continue; }
+      const name = nameOf((cand.link || cand).sourceId);
+      // (a site that didn't work: what went wrong, and the site tried next, if any)
+      const next = candidates[ci + 1] ? nameOf((candidates[ci + 1].link || candidates[ci + 1]).sourceId) : null;
+      const failed = why => { notes.push(`${name}: ${why}`); if (!stopping) log(`${label}: ${name} failed: ${why}${next ? `; changing to ${next}` : '; no other site to try'}`); };
+      if (!copy.ok) { if (copy.locked) anyLocked = true; failed(copy.locked ? `locked (${copy.note})` : copy.note); continue; }
       const r = await allPages(copy, label);
-      if (!r.ok) { notes.push(`${name}: ${r.note}`); continue; }
+      if (!r.ok) { failed(r.note); continue; }
       try {
         const bytes = writeCbz(ch.file, copy.pages, Object.assign({}, ch.meta || {}, { number: ch.n, title: ch.t, volume: ch.v, language: ch.l, web: copy.link.u, notes: `Downloaded by Thoth from ${name}` }));
         done = { status: 'done', source: copy.link.sourceId, sourceName: name, url: copy.link.u, file: ch.file, pages: copy.pages.length, bytes, width: images.qualityOf(copy.pages), at: new Date().toISOString() };
         prog.bytes += bytes;
-      } catch (e) { notes.push(`saving: ${e.message}`); }
+      } catch (e) { notes.push(`saving: ${e.message}`); log(`${label}: saving ${ch.file} failed: ${whyOf(e)} (not tried from another site: the file couldn't be written)`); }
       break;
     }
     setLabel(label, null);
     if (stopping && !done) return; // (not tried to the end: left as it was)
-    if (done) { state.chapters[ch.key] = done; prog.ok++; log(`${label}: ${done.pages} pages from ${done.sourceName} (${Math.round(done.bytes / 1024)} KB, ${done.width}px)`); }
+    if (done) { state.chapters[ch.key] = done; prog.ok++; log(`${label}: ${done.pages} pages from ${done.sourceName} (${Math.round(done.bytes / 1024)} KB, ${done.width}px)${notes.length ? ` after: ${notes.join(' · ')}` : ''}`); }
     else if (anyLocked && !candidates.length) { state.chapters[ch.key] = { status: 'locked', error: notes.join(' · '), at: new Date().toISOString(), tries: (prev.tries || 0) + 1 }; prog.locked++; log(`${label}: locked (${notes.join(' · ')})`); }
     else { state.chapters[ch.key] = { status: anyLocked ? 'locked' : 'failed', error: notes.join(' · ') || 'no site has it', at: new Date().toISOString(), tries: (prev.tries || 0) + 1 }; if (anyLocked) prog.locked++; else prog.failed++; log(`${label}: ${anyLocked ? 'locked' : 'failed'} — ${notes.join(' · ') || 'no site has it'}`); }
     prog.done++;
@@ -158,7 +188,7 @@ function main() {
     const t0 = Date.now();
     log(`working out what to download for "${run.jobName}"${run.full ? ' (full pass)' : ''}…`);
     try { run.chapters = require('./index').planFor(run.job, { full: Boolean(run.full) }); }
-    catch (e) { run.chapters = []; prog.error = 'planning: ' + e.message; log('could not work out what to download:', e.message); }
+    catch (e) { run.chapters = []; prog.error = 'planning: ' + e.message; log('could not work out what to download:', bugOf(e)); }
     prog.total = run.chapters.length; prog.phase = 'downloading';
     log(run.chapters.length ? `${run.chapters.length} chapter(s) to download (worked out in ${Math.round((Date.now() - t0) / 100) / 10} s)` : 'nothing new to download');
     save();
@@ -169,13 +199,13 @@ function main() {
   return Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, async () => {
     while (queue.length && !stopping) {
       const ch = queue.shift();
-      try { await chapter(ch); } catch (e) { log(`${ch.workTitle} ch. ${ch.n}: ${e.message}`); prog.done++; prog.failed++; }
+      try { await chapter(ch); } catch (e) { log(`${ch.workTitle} ch. ${ch.n}: failed: ${bugOf(e)}`); prog.done++; prog.failed++; }
     }
   })).then(() => {
     if (prog.error) { prog.status = 'failed'; return; } // (couldn't work out what to download)
     prog.status = stopping ? 'stopped' : 'done';
     log(`${prog.status}: ${prog.ok} downloaded, ${prog.failed} failed, ${prog.locked} locked${stopping ? `, ${prog.total - prog.done} not started` : ''}`);
-  }, e => { prog.status = 'failed'; prog.error = e.message; log('failed:', e.message); }).finally(() => {
+  }, e => { prog.status = 'failed'; prog.error = e.message; log('failed:', bugOf(e)); }).finally(() => {
     clearInterval(beat);
     for (const f of fetchers.values()) f.stop();
     prog.current = []; prog.finishedAt = new Date().toISOString();

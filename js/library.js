@@ -2069,6 +2069,8 @@
     clearTimeout(cmpTimer);
     return api('GET', '/api/catalog/merge-suggestions/compare').then(function (r) {
       var st = catMergeState(), jobs = st.cmpJobs || (st.cmpJobs = {}), changed = false, mergedAny = false;
+      // (waiting ones the server no longer has: the task was stopped, so they're back to not compared)
+      Object.keys(jobs).forEach(function (k) { if (!(r.jobs || {})[k] && jobs[k].state !== 'done') { delete jobs[k]; changed = true; } });
       Object.keys(r.jobs || {}).forEach(function (k) {
         var j = r.jobs[k], before = jobs[k] ? jobs[k].state : null;
         jobs[k] = j;
@@ -4355,7 +4357,7 @@
       tab('tasks', '#processes/tasks', 'list', running ? t('proc.tabTasksN', { count: running }) : t('proc.tabTasks')) +
       tab('logs', '#logs', 'description', t('nav.logs')) + '</nav>';
   }
-  var TASK_ICON = { scan: 'sync', metadata: 'dataset', files: 'folder_open', crawl: 'travel_explore', download: 'download', covers: 'collections', other: 'memory' };
+  var TASK_ICON = { scan: 'sync', metadata: 'dataset', files: 'folder_open', crawl: 'travel_explore', download: 'download', covers: 'collections', compare: 'menu_book', other: 'memory' };
   var TASK_BADGE = { running: 'badge--primary', done: 'badge--ok', failed: 'badge--danger', stopped: '' };
   function tasksState() { if (!cache.tasks) cache.tasks = { data: null, error: null, open: {}, output: {}, follow: true }; return cache.tasks; }
   function fmtSpan(ms) { return ms == null ? '—' : fmtTime(Math.max(0, ms)); }
@@ -5372,15 +5374,15 @@
       case 'cat-merge-compare':
       case 'cat-merge-compare-all': {
         var cms = catMergeState(), cjobs = cms.cmpJobs || (cms.cmpJobs = {});
-        // All: the suggestions shown with two works or more that have chapters, not compared yet and not waiting
-        var ckeys = action === 'cat-merge-compare' ? [btn.dataset.key] : (cms.data ? cms.data.groups : []).filter(function (g) {
-          return g.comparable && !(g.compared && g.compared.length) && !(cjobs[g.key] && cjobs[g.key].state !== 'done');
-        }).map(function (g) { return g.key; });
-        if (!ckeys.length) return A().toast(t('cat.compareNone'));
+        // All: the server takes every suggestion these filters show (all pages) not compared yet; a task in Processes
+        var all = action === 'cat-merge-compare-all';
+        var cbody = all ? { all: true, source: cms.source || undefined, chapters: cms.chapters || undefined, certainty: cms.certainty || undefined, works: cms.size || undefined } : { keys: [btn.dataset.key] };
         btn.disabled = true;
-        return api('POST', '/api/catalog/merge-suggestions/compare', { keys: ckeys }).then(function (r) {
-          ckeys.forEach(function (k) { if (!cjobs[k] || cjobs[k].state === 'done') cjobs[k] = { state: 'queued' }; });
-          if (action === 'cat-merge-compare-all') A().toast(t('cat.compareStarted', { count: r.waiting + (r.running ? 1 : 0) }));
+        return api('POST', '/api/catalog/merge-suggestions/compare', cbody).then(function (r) {
+          btn.disabled = false;
+          if (all && !r.queued) return A().toast(t('cat.compareNone'));
+          if (!all) cjobs[btn.dataset.key] = { state: 'queued' };
+          if (all) A().toast(t('cat.compareStarted', { count: r.queued }));
           A().renderPage(); pollCompare();
         }, function (e) { btn.disabled = false; fail(e); });
       }
