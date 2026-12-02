@@ -26,13 +26,15 @@ async function read(url) {
   const name = nameOf(url);
   const buf = await fs.promises.readFile(path.join(KEEP_DIR, name)).catch(() => null);
   if (!buf) return null;
-  const type = await fs.promises.readFile(path.join(KEEP_DIR, name + '.type'), 'utf8').catch(() => 'image/jpeg');
-  return { buf, type: type.trim() || 'image/jpeg' };
+  // (no ".type" yet — being saved by another process — or lost: what its first bytes say)
+  const type = await fs.promises.readFile(path.join(KEEP_DIR, name + '.type'), 'utf8').catch(() => '');
+  return { buf, type: type.trim() || sniff(buf) || 'image/jpeg' };
 }
 async function save(url, buf, type) {
   const name = nameOf(url);
   await fs.promises.mkdir(KEEP_DIR, { recursive: true });
-  await fs.promises.writeFile(path.join(KEEP_DIR, name), buf);
+  // (its type first: a reader that finds the image finds its type too)
   await fs.promises.writeFile(path.join(KEEP_DIR, name + '.type'), type);
+  await fs.promises.writeFile(path.join(KEEP_DIR, name), buf);
 }
 module.exports = { KEEP_DIR, MAX_IMAGE, nameOf, sniff, read, save };

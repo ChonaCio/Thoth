@@ -17,7 +17,7 @@ const config = require('../config');
 const DATA_DIR = path.resolve(process.env.THOTH_DATA_DIR || path.join(__dirname, '..', 'data'));
 const LOG_DIR = path.join(DATA_DIR, 'logs');
 const KEEP_FINISHED = 60; // in the Tasks list (their logs stay on disk)
-const KINDS = ['scan', 'metadata', 'files', 'crawl', 'download', 'covers', 'compare', 'other'];
+const KINDS = ['scan', 'metadata', 'files', 'crawl', 'download', 'covers', 'compare', 'merge', 'upkeep', 'other'];
 
 const tasks = []; // running and the last finished ones (newest last)
 let seq = 0;
@@ -54,6 +54,17 @@ function end(t, status, summary) {
   const finished = tasks.filter(x => x.status !== 'running');
   for (const old of finished.slice(0, Math.max(0, finished.length - KEEP_FINISHED))) tasks.splice(tasks.indexOf(old), 1);
 }
+// A short job done in one go as a task: fn(task) → its summary (or { summary, status }); an error ends it failed
+// and is thrown on. Its result is fn's.
+function run(opts, fn) {
+  const t = start(opts);
+  let r;
+  try { r = fn(t); } catch (e) { t.log('failed:', e.message); t.end('failed', e.message); throw e; }
+  if (r && typeof r.then === 'function') return r.then(v => { t.end('done', summaryOf(v)); return v; }, e => { t.log('failed:', e.message); t.end('failed', e.message); throw e; });
+  t.end('done', summaryOf(r));
+  return r;
+}
+const summaryOf = v => (v && typeof v === 'object' && 'summary' in v ? v.summary : v == null ? null : String(v));
 // A running task by id (for code that keeps only the id), or one done in another process found again
 const find = id => tasks.find(t => t.id === id) || null;
 function endById(id, status, summary) { const t = find(id); if (t) end(t, status, summary); }
@@ -144,13 +155,20 @@ function cleanup() {
   let removed = 0;
   let names = [];
   try { names = fs.readdirSync(LOG_DIR); } catch { return 0; }
+  const gone = [];
   for (const name of names) {
     if (!NAME.test(name)) continue;
     const file = path.join(LOG_DIR, name);
     if (running.has(file)) continue;
-    try { if (fs.statSync(file).mtimeMs < limit) { fs.rmSync(file, { force: true }); removed++; } } catch { /* gone */ }
+    try { if (fs.statSync(file).mtimeMs < limit) { fs.rmSync(file, { force: true }); removed++; gone.push(name); } } catch { /* gone */ }
   }
-  if (removed) console.log(`[logs] ${removed} log file(s) older than ${retentionDays()} days deleted`);
+  if (removed) {
+    console.log(`[logs] ${removed} log file(s) older than ${retentionDays()} days deleted`);
+    // (a task of its own, with the files deleted in its log; only when there were some)
+    const t = start({ kind: 'upkeep', title: `Deleting logs older than ${retentionDays()} days` });
+    t.log(gone.slice(0, 500).join(', ') + (gone.length > 500 ? ', …' : ''));
+    t.end('done', `${removed} log file(s) deleted`);
+  }
   return removed;
 }
 let cleanupTimer = null;
@@ -162,4 +180,4 @@ function startCleanup() {
 }
 config.onChange(changed => { if (changed.includes('logRetentionDays')) cleanup(); });
 
-module.exports = { start, find, endById, list, get, stop, tail, listLogs, logFile, deleteLog, cleanup, startCleanup, logPathFor, LOG_DIR, KINDS };
+module.exports = { start, run, find, endById, list, get, stop, tail, listLogs, logFile, deleteLog, cleanup, startCleanup, logPathFor, LOG_DIR, KINDS };

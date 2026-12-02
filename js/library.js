@@ -4289,8 +4289,38 @@
     };
   }
 
+  // Every process running now, one row each (the server, scan workers, caches, crawls, download runs…): what it is,
+  // what it works on, its pid, how long it's been up, memory and CPU; a row links to where it's managed
+  function procAll(p) {
+    var all = p.all;
+    if (!all || !all.length) return null;
+    var name = function (r) {
+      if (r.kind === 'cache') return t('proc.cache.' + r.name);
+      return r.name || '';
+    };
+    return {
+      id: 'all', icon: 'list', title: t('proc.all.title'), wide: true,
+      badge: { text: t('proc.all.count', { count: all.length }), cls: 'badge--ok' },
+      parts: [
+        proc.table([t('proc.all.what'), t('proc.all.for'), t('proc.pid'), t('proc.uptime'), t('proc.memory'), t('proc.cpu'), t('proc.status')], all.map(function (r) {
+          var what = esc(t('proc.all.kind.' + r.kind));
+          return [
+            '<strong>' + (r.link ? '<a href="' + esc(r.link) + '">' + what + '</a>' : what) + '</strong>',
+            esc(name(r)) || '<span class="muted">—</span>',
+            esc(r.pid || '—'),
+            esc(r.startedAt ? fmtDuration(r.startedAt) : '—'),
+            esc(r.rss != null ? fmtBytes(r.rss) : '—'),
+            esc(r.cpuMs != null ? fmtCpu(r.cpuMs) : '—'),
+            r.busy == null ? '<span class="muted">—</span>' : '<span class="badge' + (r.busy ? ' badge--primary' : '') + '">' + esc(t(r.busy ? 'proc.busy' : 'proc.idle')) + '</span>'
+          ];
+        })),
+        proc.help(t('proc.all.help'), { href: '#processes/tasks', text: t('proc.tabTasks') })
+      ]
+    };
+  }
+
   // The Processes page, in this order
-  var PROC_SECTIONS = [procServer, procScan, procMetadata, procFiles, procCatalog, procDownloads, procCaches];
+  var PROC_SECTIONS = [procAll, procServer, procScan, procMetadata, procFiles, procCatalog, procDownloads, procCaches];
 
   var processes = {
     title: function () { return t('nav.processes'); },
@@ -4357,7 +4387,7 @@
       tab('tasks', '#processes/tasks', 'list', running ? t('proc.tabTasksN', { count: running }) : t('proc.tabTasks')) +
       tab('logs', '#logs', 'description', t('nav.logs')) + '</nav>';
   }
-  var TASK_ICON = { scan: 'sync', metadata: 'dataset', files: 'folder_open', crawl: 'travel_explore', download: 'download', covers: 'collections', compare: 'menu_book', other: 'memory' };
+  var TASK_ICON = { scan: 'sync', metadata: 'dataset', files: 'folder_open', crawl: 'travel_explore', download: 'download', covers: 'collections', compare: 'menu_book', merge: 'travel_explore', upkeep: 'sync', other: 'memory' };
   var TASK_BADGE = { running: 'badge--primary', done: 'badge--ok', failed: 'badge--danger', stopped: '' };
   function tasksState() { if (!cache.tasks) cache.tasks = { data: null, error: null, open: {}, output: {}, follow: true }; return cache.tasks; }
   function fmtSpan(ms) { return ms == null ? '—' : fmtTime(Math.max(0, ms)); }

@@ -437,6 +437,8 @@ async function runScan(job) {
     try { metadata.afterScan(libraryId); } catch (e) { console.error('[metadata]', e.message); }
     // Covers of new works into the cover cache, in the background
     require('./media').scheduleWarm();
+    // Chapter files named with a site's label ("Chapter 5 - Oneshot.cbz"): renamed (a file job; only when there are)
+    if (process.env.THOTH_NO_LABEL_RENAME !== '1') setImmediate(() => { try { require('./rename').fixLabelNames(); } catch (e) { console.error('[library] renaming labelled chapters:', e.message); } });
     return lib.lastScan;
   } catch (e) {
     if (e.code === 'cancelled') throw e; // stopped from the Processes page: not an error, it runs again later

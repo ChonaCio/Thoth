@@ -194,9 +194,17 @@ them in small batches, each process reading several files at once. Libraries are
 | Comic Vine API key | — | Needed to use Comic Vine. Saved on the server, never shown again (only "Saved"). |
 | Google Books API key | — | Optional; without one Google Books allows very few lookups. |
 
-**Tasks tab (Processes page).** Every long-running thing the server does — library scans, metadata lookups, file
-jobs, catalog crawls — is a **task**: the running ones with their progress bar and time left, *Show output* (the
-end of their log, live), *Stop* where it can be stopped (crawls), and the ones that ended lately with their result.
+**Tasks tab (Processes page).** Everything the server does in the background is a **task**: library scans,
+metadata lookups, file jobs, catalog crawls, download runs, chapter compare, the catalog's automatic merges and
+the preparing of its lists, covers read ahead (the library's, and the catalog's fetched ahead after crawls) and
+deleting old logs. The running ones show their progress bar and time left, *Show output* (the end of their log,
+live), *Stop* where it can be stopped (crawls, downloads, chapter compare, catalog covers read ahead), and the
+ones that ended lately their result.
+
+**All processes (Processes page, first tile).** Every process Thoth is running right now in one table: the web
+server, its supervisor, each library scan worker, each cache, the catalog's helper process, each crawl, each
+download run and the file-jobs process, with what it's working on, its process ID, how long it's been running,
+memory, CPU time and busy/idle. A row links to where it's managed.
 Each task writes its own **log file** (data/logs/); the **Logs** tab lists them by kind, shows one
 (live while it runs) and downloads it. Logs are deleted after *Keep task logs* days (Server settings).
 
@@ -881,6 +889,15 @@ a work's page in the catalog (its **Download** box: add it to a job, or start a 
 - **Sites & quality:** the sites the job may download from, in order. *Site order* takes each chapter from the
   first site with a whole copy; *Best quality* looks at the first page on every site and takes the copy with the
   widest pages. Each chapter is downloaded **once**, and several chapters at a time (1–6).
+- **Split chapters:** when one site has a chapter whole (5) and another has it in parts (5.1, 5.2), only one of the
+  two is downloaded — the whole one, unless its parts were downloaded already or the whole one can't be had
+  (premium everywhere, failed); the others show *Not needed (split chapter)*. A decimal chapter on a site that also
+  has the whole one (5 and 5.5 on the same site) is an extra chapter and is downloaded as usual.
+- **File names:** `Chapter 12.cbz`, or `Chapter 12 - The Name.cbz` when the chapter has a name of its own. A site's
+  label instead of a name ("Oneshot", "New", "Read online") is left out, and another site's real name is used when
+  one has it. Files already named that way (`Chapter 5 - Oneshot.cbz`) are renamed by themselves after a library
+  scan — a file job ("Renaming files (by Thoth)" under Processes → Tasks) that keeps reading progress and read
+  lists; a file whose new name is taken stays as it is. The Rename page proposes the same.
 - **Chapters:** versions (Regular, Colored, Raw, Uncensored, Animated — each its own work folder, `Title`,
   `Title (Colored)`…), a chapter range, at most N chapters per run, and a blacklist of genres and tags.
 - **Schedule:** by hand, every few hours, every day, or on some days, at a time (server time).

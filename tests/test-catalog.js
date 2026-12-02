@@ -232,6 +232,8 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   await call('POST', `/api/catalog/sources/${madara.id}/crawl`, { mode: 'full' });
   const running = await until(async () => { const p = (await call('GET', '/api/processes')).data; return p.catalog.crawls.length && p.catalog.crawls[0].pid && p; });
   ok(running.catalog.crawls[0].pid !== running.server.pid, `each crawl is its own process (pid ${running.catalog.crawls[0].pid})`);
+  const crawlRow = await until(async () => ((await call('GET', '/api/processes')).data.all || []).find(r => r.kind === 'crawl' && r.rss), 10000).catch(() => null);
+  ok(crawlRow && crawlRow.name === 'Madara site' && crawlRow.pid === running.catalog.crawls[0].pid, `the crawl in the list of every process, with its memory (${JSON.stringify(crawlRow)})`);
   let s1 = await crawled(madara.id);
   ok(s1.works === 3 && s1.lastStats.listed === 3 && s1.lastStats.errors === 0 && s1.lastStats.chapters === 7, `Madara site: every list page read, 3 works, 7 chapters (${JSON.stringify(s1.lastStats)})`);
   ok(hits.includes('GET /robots.txt') && hits.some(h => h.startsWith('POST /madara/manga/red-sun/ajax/chapters/')), 'robots.txt read first; chapters loaded the theme’s other way when the page has none');
@@ -380,6 +382,11 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     const groups = (await call('GET', `/api/catalog/merged?source=${csrc.id}`)).data;
     ok(cl.total === 1 && cw && cw.sources.length === 2 && cw.allChapters.length === 3 && cw.groupId,
       `one site's copies of a work are merged automatically (${cl.total} work(s), ${cw ? cw.sources.length : 0} copies, ${cw ? cw.allChapters.length : 0} chapters; ${JSON.stringify((groups && groups.groups && groups.groups[0] || {}).auto || null)})`);
+    // (the automatic merge is a task, with what it merged in its log)
+    const mt = ((await call('GET', '/api/tasks')).data.recent || []).filter(x => x.kind === 'merge');
+    const mlog = mt.length ? (await call('GET', `/api/tasks/${mt[0].id}`)).data.task.lines : [];
+    ok(mt.length && mt[0].status === 'done' && /merge\(s\)/.test(mt[0].summary) && mt.some(x => !/; 0 merge/.test(x.summary)),
+      `the automatic merge is a task (${mt.length} run(s); last: ${mt[0] && mt[0].summary}; ${mlog.slice(-2).join(' | ')})`);
     await call('DELETE', `/api/catalog/sources/${csrc.id}`);
   }
   // Chapter compare: one chapter all three have that opens on every site (chapter 1 is gone on B: chapter 2), its
@@ -573,7 +580,9 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   ok(det.sources[0].chapterList.length === 4 && det.sources[0].chapterList[0].u.endsWith('/chapter-4/') && det.missing.have === 2 && det.missing.chapters.map(c => c.n).join() === '3,4',
     'a work’s page: chapter list with links; the chapters the library lacks (3, 4)');
   const cover = await fetch(`${BASE}/api/catalog/cover?key=${encodeURIComponent(blue.key)}`, { headers: { Cookie: cookie } });
-  ok(cover.status === 200 && cover.headers.get('content-type') === 'image/png' && fs.readdirSync(path.join(DATA, 'catalog-covers')).length >= 1, 'covers come through the server (kept in data/catalog-covers/), never straight from the site to the browser');
+  // (kept on disk just after it's answered: a cover the list's thumbnails had cached is moved there)
+  const keptCover = await until(async () => { try { return fs.readdirSync(path.join(DATA, 'catalog-covers')).length >= 1; } catch { return false; } }, 5000).catch(() => false);
+  ok(cover.status === 200 && cover.headers.get('content-type') === 'image/png' && keptCover, `covers come through the server (kept in data/catalog-covers/), never straight from the site to the browser (${cover.status} ${cover.headers.get('content-type')}; kept: ${keptCover})`);
   {
     const imgBefore = imgHits;
     const again = await fetch(`${BASE}/api/catalog/cover?key=${encodeURIComponent(blue.key)}`, { headers: { Cookie: cookie } });
@@ -751,16 +760,25 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   ok(det.sources[0].chapterList.length === 5 && det.sources[0].chapterList[0].n === '5' && hits.some(h => h.includes('m_orderby=latest')), 'an update reads the recently updated works first and adds the new chapter');
 
   // ---- removing a source ----
+  let coverDebug = '';
   const keptN = () => fs.readdirSync(path.join(DATA, 'catalog-covers')).filter(n => !n.endsWith('.type')).length;
   {
     const cw = (await call('GET', `/api/catalog?source=${custom.id}&limit=50`)).data.items.find(it => it.cover);
     if (cw) await fetch(`${BASE}/api/catalog/cover?key=${encodeURIComponent(cw.sources[0].key)}`, { headers: { Cookie: cookie } }).then(r => r.arrayBuffer());
+    // (and another source's: it must stay)
+    const mw = (await call('GET', `/api/catalog?source=${madara.id}&limit=50`)).data.items.find(it => it.cover && it.sources.every(s => s.sourceId === madara.id));
+    if (mw) await fetch(`${BASE}/api/catalog/cover?key=${encodeURIComponent(mw.sources[0].key)}`, { headers: { Cookie: cookie } }).then(r => { coverDebug = `${mw.title} ${r.status} ${r.headers.get('content-type')} ${JSON.stringify(mw.cover)} ${mw.sources[0].key}`; return r.arrayBuffer(); });
+    else coverDebug = 'no madara-only work with a cover: ' + JSON.stringify((await call('GET', `/api/catalog?source=${madara.id}&limit=50`)).data.items.map(it => [it.title, Boolean(it.cover), it.sources.map(s => s.sourceId === madara.id)]));
+    await new Promise(r => setTimeout(r, 300)); // (kept on disk just after it's answered)
   }
   const keptBefore = keptN();
+  const keptNames = () => { const h = u => require('crypto').createHash('sha1').update(u).digest('hex'); const k = { [h(`${SITE}/img/blue-moon.png`)]: 'madara-blue', [h(`${SITE}/img/custom-blue-moon.png`)]: 'custom-blue' };
+    return fs.readdirSync(path.join(DATA, 'catalog-covers')).filter(n => !n.endsWith('.type')).map(n => k[n] || n.slice(0, 6)).join(','); };
+  coverDebug += '; before: ' + keptNames();
   await call('DELETE', `/api/catalog/sources/${custom.id}`);
   await new Promise(r => setTimeout(r, 300));
   ok((await call('GET', '/api/catalog')).data.total === 3 && !fs.existsSync(path.join(DATA, 'catalog', custom.id)), 'removing a source removes its works');
-  ok(keptN() < keptBefore && keptN() >= 1, `and its kept covers (${keptBefore} → ${keptN()}); other sources' covers stay`);
+  ok(keptN() < keptBefore && keptN() >= 1, `and its kept covers (${keptBefore} → ${keptN()}); other sources' covers stay` + (keptN() >= 1 ? '' : ` (${coverDebug}; after: ${keptNames()})`));
 
   // ---- clean crawl of one source: its crawled data removed, a full crawl started; manual merges kept or not ----
   ok((await call('POST', '/api/catalog/clear', { confirm: 'CLEAR', sources: 'all' })).status === 400 && (await call('POST', '/api/catalog/clear', { confirm: 'CLEAR', sources: ['nope'] })).status === 404,

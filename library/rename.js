@@ -184,6 +184,8 @@ function info() {
   const running = jobs.find(j => j.status === 'running');
   const w = state.worker;
   return {
+    // (its process, while open: for the Processes page's list)
+    worker: w && w.pid && !w.dead ? { pid: w.pid, startedAt: w.startedAt || null, stats: w.stats || null } : null,
     running: running ? { jobId: running.id, pid: w ? w.pid : null, mode: w ? w.mode : null, startedAt: running.startedAt, done: running.done, total: running.total } : null,
     queued: jobs.filter(j => j.status === 'queued').length,
     last: state.last,
@@ -200,7 +202,9 @@ function startWorker() {
   catch (e) { console.warn(`[library] couldn't start the rename process (${e.message}); renaming inside the server`); return { mode: 'inline', pid: null }; }
   try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* not allowed here */ }
   const w = { mode: 'process', pid: child.pid, child, pending: new Map(), seq: 0, dead: null };
+  w.startedAt = new Date().toISOString();
   child.on('message', m => {
+    if (m && m.type === 'stats') { w.stats = m; return; }
     const p = m && w.pending.get(m.reqId);
     if (!p) return;
     if (m.type === 'progress') { p.at = Date.now(); if (m.r) p.results.push(m.r); if (p.onProgress) p.onProgress(m.done, m.file); return; }
@@ -660,6 +664,27 @@ function waitFor(id, timeoutMs = 600000) {
   });
 }
 
+// Chapter files whose name carries a site's label instead of a name ("Chapter 5 - Oneshot.cbz", as downloads named
+// them before): renamed once ("Chapter 5.cbz") as a file job of its own, reading progress and read lists following.
+// Only those files (other names the Rename page proposes are left for an administrator to decide); a file whose new
+// name is taken stays as it is. The download jobs' records follow the new names. → the job, or null (none)
+let labelJob = null; // (the one waiting or running: not asked twice)
+function fixLabelNames({ by = 'Thoth' } = {}) {
+  if (labelJob && jobs.some(j => j.id === labelJob && (j.status === 'queued' || j.status === 'running'))) return null;
+  const { parse, isLabel } = require('./naming');
+  const hasLabel = b => { const ext = path.extname(b.fileName); const p = parse(b.fileName.slice(0, b.fileName.length - ext.length)); return Boolean(p && p.name && isLabel(p.name.replace(/^-\s*/, ''))); };
+  if (!Object.values(db.books).some(hasLabel)) return null;
+  const picks = preview('all', { limit: Infinity }).items.filter(x => x.status === 'ok' && db.books[x.bookId] && hasLabel(db.books[x.bookId]))
+    .map(x => ({ bookId: x.bookId, toName: x.toName, from: x.from, abs: path.resolve(db.libraries[x.libraryId].root, db.books[x.bookId].relPath) }));
+  if (!picks.length) return null;
+  const moves = new Map(picks.map(p => [p.abs, path.join(path.dirname(p.abs), p.toName)]));
+  console.log(`[library] ${picks.length} chapter file(s) named with a site's label ("Chapter 5 - Oneshot.cbz"): renaming them`);
+  const job = enqueue(picks.map(p => ({ bookId: p.bookId, toName: p.toName })), { kind: 'rename', renameJson: false, by,
+    onDone: () => { try { require('./downloads').renamedFiles(moves); } catch (e) { console.error('[library] download records after renaming:', e.message); } } });
+  labelJob = job.id;
+  return job;
+}
+
 // A renamed file's book gets the id of its new path; reading progress follows it. Returns the new id.
 function moveBook(b, newRel) {
   const oldId = b.id;
@@ -681,4 +706,4 @@ const EXAMPLES = ['chapter-0.cbz', 'chapter-1.1.cbz', 'chapter-1x1.cbz', 'Chapte
   'chapter-83-the-end.cbz', 'Chapter 5 - Spider-Man.cbz', 'ch_12_the_end.cbz', 'vol.3.cbz', 'ep-04.pdf', 'Saga 001.cbz'];
 function examples() { return EXAMPLES.map(f => ({ from: f, to: proposedName(f) })); }
 
-module.exports = { sequenceGuesses, preview, enqueue, waitFor, getJob, proposedName, parse, info, examples, mergeSuggestions, dismissSuggestion, keepApart };
+module.exports = { fixLabelNames, sequenceGuesses, preview, enqueue, waitFor, getJob, proposedName, parse, info, examples, mergeSuggestions, dismissSuggestion, keepApart };

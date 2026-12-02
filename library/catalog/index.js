@@ -215,8 +215,14 @@ function removeSource(id) {
   // A crawl of it runs in its own process: it has to end first (it would write its folder again)
   if (liveCrawl(id)) throw err(409, 'catalogCrawling');
   stopCrawl(id);
-  // Its works' kept covers go too (other sources' works never share them: a cover is kept by its own address)
+  // Its works' kept covers go too (a cover is kept by its own address) — not the ones another source's works use
+  // as well (the same site added twice, a mirror sharing its images)
   let covers = []; try { covers = sourceWorks(id).map(w => w.cover).filter(Boolean); } catch {}
+  if (covers.length) {
+    const shared = new Set();
+    for (const other of Object.keys(db.catalogSources)) if (other !== id) try { for (const w of sourceWorks(other)) if (w.cover) shared.add(w.cover); } catch { /* unreadable */ }
+    covers = covers.filter(u => !shared.has(u));
+  }
   if (covers.length) thumbs.call('forget', { urls: covers }).catch(e => console.error('[catalog] removing covers:', e.message));
   delete db.catalogSources[id];
   // Its works leave the merge groups
@@ -307,7 +313,7 @@ function liveCrawl(id) {
 const jobView = (sourceId, p, queued) => queued
   ? { id: queued.id, sourceId, mode: queued.mode, status: 'queued', createdAt: queued.createdAt, progress: null, result: null, error: null }
   : p ? { id: p.jobId, sourceId, mode: p.mode, status: p.status === 'starting' ? 'running' : p.status, startedAt: p.startedAt || null, finishedAt: p.finishedAt || null,
-    pid: p.pid || null, progress: liveProgress(p.progress), result: p.result || null, error: p.error || null } : null;
+    pid: p.pid || null, mem: p.mem || null, progress: liveProgress(p.progress), result: p.result || null, error: p.error || null } : null;
 // The time left as of now (the crawler wrote it up to a second ago)
 const liveProgress = pr => (pr && pr.etaMs != null && pr.at ? Object.assign({}, pr, { etaMs: Math.max(0, pr.etaMs - (Date.now() - pr.at)) }) : pr || null);
 function sourceJob(id) {
@@ -374,10 +380,12 @@ function pumpCrawls() {
   }
   let running = runningCrawls().length;
   while (queue.length && running < maxCrawls()) { startCrawl(queue.shift()); running++; }
+  // (at startup, old results aren't news: worked out once, not per source — the second source isn't "news" either)
+  const first = !pumpTimer && recent.size === 0;
+  let mergeNow = false;
   for (const id of Object.keys(db.catalogSources)) {
     const p = readProgress(id);
     if (p && p.finishedAt && (!recent.has(id) || recent.get(id).jobId !== p.jobId)) {
-      const first = recent.size === 0 && !pumpTimer; // (at startup, old results aren't news)
       recent.set(id, p);
       catalogVersion++;
       const r = p.result || {};
@@ -389,11 +397,13 @@ function pumpCrawls() {
       if (!first) warmCovers([id]);
       // (covers the crawl saved: counted again by the thumbnails cache, when it's open)
       if (!first && thumbs.info().pid) thumbs.call('recount').catch(() => {});
-      // New works may be the same as others: merge the certain ones (also once at startup)
-      if (!first || !autoMergedAtStart) { autoMergedAtStart = true; try { autoMerge(); } catch (e) { console.error('[catalog] automatic merge:', e.message); } }
+      // New works may be the same as others: merge the certain ones (also once at startup) — once for all the
+      // crawls noticed now
+      if (!first || !autoMergedAtStart) { autoMergedAtStart = true; mergeNow = true; }
       warmLists();
     }
   }
+  if (mergeNow) try { autoMerge(); } catch (e) { console.error('[catalog] automatic merge:', e.message); }
   clearTimeout(pumpTimer);
   pumpTimer = setTimeout(pumpCrawls, queue.length || running ? 2000 : 30000);
   pumpTimer.unref();
@@ -425,8 +435,9 @@ function ensureProcess() {
   if (proc.child) return proc;
   const child = fork(path.join(__dirname, 'worker.js'), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'advanced' });
   try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* not allowed here */ }
-  proc.child = child; proc.pid = child.pid;
+  proc.child = child; proc.pid = child.pid; proc.startedAt = new Date().toISOString(); proc.stats = null;
   child.on('message', m => {
+    if (m && m.type === 'stats') { proc.stats = m; return; }
     const p = m && proc.pending.get(m.reqId);
     if (!p || m.type === 'progress') return;
     proc.pending.delete(m.reqId);
@@ -611,7 +622,13 @@ function warmLists(delayMs = 3000) {
   listsTimer = setTimeout(() => {
     if (!Object.keys(db.catalogSources).length) return;
     const t0 = Date.now();
-    try { catalogItems(); mergeSuggestions({ limit: 1 }); } catch (e) { return console.error('[catalog] preparing the lists:', e.message); } // (with every suggestion's certainty)
+    // (a task: Processes → Tasks)
+    try {
+      tasks.run({ kind: 'upkeep', title: 'Preparing the catalog lists (works, merge suggestions)' }, () => {
+        const items = catalogItems(), s = mergeSuggestions({ limit: 1 }); // (with every suggestion's certainty)
+        return `${items.length} works, ${s.total} merge suggestion(s)`;
+      });
+    } catch (e) { return console.error('[catalog] preparing the lists:', e.message); }
     if (Date.now() - t0 > 500) console.log(`[catalog] works and merge suggestions prepared (${Date.now() - t0} ms)`);
   }, delayMs);
   listsTimer.unref();
@@ -1012,6 +1029,7 @@ function detail(key) {
 }
 // Every chapter on any of the work's sources, once per number (or name, without one), with each source's link:
 // [{ n, t, d, pr (premium on every source that has it), links: [{ name, sourceId, u, pr }] }], newest first
+const GENERIC_CH_TITLE = { test: s => require('../naming').isLabel(s) }; // ("Oneshot", "New"… a site's label)
 function unifiedChapters(sources) {
   const byN = new Map();
   for (const s of sources) for (const c of s.chapterList) {
@@ -1019,7 +1037,8 @@ function unifiedChapters(sources) {
     const k = Number.isFinite(num) ? 'n' + num : 't' + String(c.t || c.id).toLowerCase();
     let e = byN.get(k);
     if (!e) byN.set(k, (e = { n: c.n != null ? String(Number.isFinite(num) ? num : c.n) : null, t: c.t || '', d: c.d || '', pr: true, links: [], sort: Number.isFinite(num) ? num : -1 }));
-    if (!e.t && c.t) e.t = c.t;
+    // (a real name over a site's label: "Oneshot", "New" on one site, the chapter's name on another)
+    if (c.t && (!e.t || (GENERIC_CH_TITLE.test(e.t) && !GENERIC_CH_TITLE.test(c.t)))) e.t = c.t;
     if (c.d && (!e.d || c.d < e.d)) e.d = c.d;
     if (!c.pr) e.pr = false;
     if (!e.links.some(l => l.sourceId === s.sourceId && l.u === c.u)) e.links.push({ name: s.name, sourceId: s.sourceId, u: c.u || null, pr: Boolean(c.pr), l: c.l || null });
@@ -1303,9 +1322,18 @@ function sameWork(a, b) {
   if (alt) return { reason: 'titleAlt', detail: { title: a.title, alt } };
   return null;
 }
+// (a task: Processes → Tasks, with the works merged in its log)
 function autoMerge() {
   const works = allWorks();
   if (works.length < 2) return 0;
+  const task = tasks.start({ kind: 'merge', title: 'Automatic merge of catalog works (certain matches)' });
+  try {
+    const r = autoMergeOf(works, task);
+    task.end('done', `${works.length} works looked at; ${r} merge(s)`);
+    return r;
+  } catch (e) { task.log('failed:', e.message); task.end('failed', e.message); throw e; }
+}
+function autoMergeOf(works, task) {
   coverMatches(works); // (for sameWork: covers that look the same)
   const groups = db.catalogMerges.groups;
   const groupOf = new Map();
@@ -1340,6 +1368,7 @@ function autoMerge() {
     const r = merge(keys, primary, { auto: why });
     for (const k of r.keys) groupOf.set(k, r.groupId);
     merged++;
+    task.log(`merged "${a.title}": ${r.keys.map(k => (db.catalogSources[(workByKey(k) || {}).sourceId] || {}).name || k).join(', ')} (${why.reason})`);
   }
   if (merged) console.log(`[catalog] ${merged} work(s) merged automatically (certain matches)`);
   return merged;
@@ -1615,10 +1644,12 @@ function warmCovers(ids) {
   if (items.length) thumbs.call('warm', { items, cfg }).catch(e => console.error('[catalog] reading covers ahead:', e.message));
   return items.length;
 }
+// (Stop on its task: the covers still waiting dropped)
+function stopWarmCovers() { if (thumbs.info().pid) thumbs.call('stopWarm').catch(() => {}); }
 
 function info() {
   const crawls = runningCrawls().map(id => Object.assign({ name: db.catalogSources[id].name }, sourceJob(id)));
-  return { pid: proc.pid, crawls, running: crawls[0] || null, queued: queue.length, maxCrawls: maxCrawls(), concurrency: Number(require('../../config').get().catalogConcurrency) || 3, sources: Object.keys(db.catalogSources).length };
+  return { pid: proc.pid, helper: proc.pid ? { pid: proc.pid, startedAt: proc.startedAt || null, stats: proc.stats || null, busy: proc.pending.size > 0 } : null, crawls, running: crawls[0] || null, queued: queue.length, maxCrawls: maxCrawls(), concurrency: Number(require('../../config').get().catalogConcurrency) || 3, sources: Object.keys(db.catalogSources).length };
 }
 function types() { return TYPES.map(t => ({ type: t, label: ADAPTERS[t].label, defaults: ADAPTERS[t].defaults })); }
 
@@ -1632,4 +1663,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, pumpCrawls };
+  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, pumpCrawls };

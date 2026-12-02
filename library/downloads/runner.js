@@ -30,7 +30,7 @@ function main() {
   if (!state.chapters) state.chapters = {};
   const prog = { runId: run.runId, jobId: run.jobId, pid: process.pid, status: 'running', phase: run.plan ? 'planning' : 'downloading', full: Boolean(run.full), startedAt: new Date().toISOString(), heartbeatAt: null, finishedAt: null,
     total: (run.chapters || []).length, done: 0, ok: 0, failed: 0, locked: 0, bytes: 0, current: [], error: null };
-  const save = () => { prog.heartbeatAt = new Date().toISOString(); try { writeJson('progress.json', prog); } catch (e) { console.error('[downloads] progress:', e.message); } };
+  const save = () => { prog.heartbeatAt = new Date().toISOString(); prog.mem = require('../procstats').own(); try { writeJson('progress.json', prog); } catch (e) { console.error('[downloads] progress:', e.message); } };
   let stopping = false;
   save();
   const beat = setInterval(() => { save(); if (!stopping && fs.existsSync(path.join(dir, 'stop'))) { stopping = true; log('stop asked: finishing the chapters in progress'); } }, 1000);

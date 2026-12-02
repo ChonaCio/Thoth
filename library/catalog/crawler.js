@@ -22,6 +22,7 @@ const state = { jobId: job.jobId, sourceId: job.source.id, mode: job.mode, reaso
   startedAt: new Date().toISOString(), heartbeatAt: null, finishedAt: null, progress: null, result: null, error: null };
 function save() {
   state.heartbeatAt = new Date().toISOString();
+  state.mem = require('../procstats').own(); // (its memory and CPU, for the Processes page)
   const file = path.join(dir, 'progress.json'), tmp = `${file}.${process.pid}.tmp`;
   try { fs.writeFileSync(tmp, JSON.stringify(state)); require('./store').replaceFile(tmp, file); } catch (e) { console.error('[crawler] progress:', e.message); }
 }

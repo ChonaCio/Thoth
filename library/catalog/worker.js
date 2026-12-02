@@ -430,6 +430,7 @@ if (require.main === module && process.send) {
     catch (e) { send({ type: 'error', reqId: msg.reqId, code: e.code || null, message: e.message, stats: e.stats || null }); }
   });
   send({ type: 'ready' });
+  require('../procstats').report(send); // (its memory and CPU, for the Processes page)
 }
 
 // Stops the crawl in progress (it saves what it has and ends)

@@ -94,6 +94,27 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   ok(/<Series>X &amp; Y<\/Series>/.test(info) && /<PageCount>2<\/PageCount>/.test(info), 'ComicInfo.xml: series (escaped), page count');
   const dl = require(path.join(APP, 'library', 'downloads', 'index.js'));
   ok(dl.chapterFileName({ n: '12', t: 'Chapter 12' }) === 'Chapter 12.cbz' && dl.chapterFileName({ n: '3.5', t: 'The: End?' }) === 'Chapter 3.5 - The End.cbz', 'file names the library way ("Chapter 12.cbz", "Chapter 3.5 - The End.cbz")');
+  {
+    const names = [['5', 'Oneshot'], ['5', 'One-Shot'], ['5', '(One shot)'], ['5', 'Chapter 5 - Oneshot'], ['6', 'NEW'], ['7', 'Chapter 7: The Gate'], ['8', 'Ch. 8'], ['9', 'Read Online'], [null, 'Oneshot']]
+      .map(([n, t]) => dl.chapterFileName({ n, t }));
+    ok(names.join('|') === 'Chapter 5.cbz|Chapter 5.cbz|Chapter 5.cbz|Chapter 5.cbz|Chapter 6.cbz|Chapter 7 - The Gate.cbz|Chapter 8.cbz|Chapter 9.cbz|Oneshot.cbz',
+      `a site's label ("Oneshot", "New", "Read online") isn't a numbered chapter's name (${names.join(', ')})`);
+  }
+  // Split chapters: 5 whole on A, 5.1 and 5.2 on B → only one of the two downloaded, the whole one first; 7.5 on A
+  // (which has 7 too) is an extra chapter, downloaded as usual
+  {
+    const L = (...ids) => ids.map(id => ({ sourceId: id.replace('*', ''), u: 'x', pr: id.endsWith('*') }));
+    const ch = (n, links, state = null, inLibrary = false) => ({ n, links, state, inLibrary });
+    const S = list => { dl.splitChapters(list); return list.map(c => dl.statusOf(c) + (c.covered ? ':' + c.covered.by : '')).join(' '); };
+    const fresh = S([ch('5', L('A')), ch('5.1', L('B')), ch('5.2', L('B')), ch('7', L('A', 'B')), ch('7.5', L('A'))]);
+    const partsDone = S([ch('5', L('A')), ch('5.1', L('B'), { status: 'done' }), ch('5.2', L('B'))]);
+    const wholeDone = S([ch('5', L('A'), null, true), ch('5.1', L('B')), ch('5.2', L('B'))]);
+    const premium = S([ch('5', L('A*')), ch('5.1', L('B')), ch('5.2', L('B'))]);
+    const failed = S([ch('5', L('A'), { status: 'failed' }), ch('5.1', L('B')), ch('5.2', L('B'))]);
+    ok(fresh === 'pending covered:whole covered:whole pending pending' && partsDone === 'covered:parts done pending' && wholeDone === 'done covered:whole covered:whole' &&
+      premium === 'covered:parts pending pending' && failed === 'covered:parts pending pending',
+      `split chapters: the whole one over its parts; parts when some were downloaded already, or the whole one is premium or failed; parts skipped when the whole one is in the library; an extra 7.5 stays (${[fresh, partsDone, wholeDone, premium, failed].join(' | ')})`);
+  }
   const at = new Date(2026, 0, 5, 10, 0).getTime(); // (a Monday)
   const nx = dl.nextRun(dl.cleanSchedule({ type: 'weekly', time: '03:00', days: [3] }), at);
   ok(new Date(nx).getDay() === 3 && new Date(nx).getHours() === 3 && dl.nextRun(dl.cleanSchedule({ type: 'manual' })) === null, 'schedules: the next run on the chosen day and time; manual never');
@@ -123,6 +144,8 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   const r1 = (await call('POST', `/api/downloads/jobs/${job.id}/run`, {})).data;
   ok(r1.status === 'running' || r1.status === 'queued', 'run now');
   const pr = await until(async () => { const x = (await call('GET', '/api/processes')).data; return x.downloads.running && x; }, 10000).catch(() => null);
+  // (in the list of every process too, with its memory once it has reported it)
+  const dlRow = await until(async () => { const x = (await call('GET', '/api/processes')).data; return (x.all || []).find(r => r.kind === 'download' && r.rss); }, 10000).catch(() => null);
   const done1 = await finished(job.id);
   const folder = path.join(MEDIA, 'Moon Walk');
   const files = fs.readdirSync(folder).sort();
@@ -135,6 +158,8 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   const z2 = await listEntries(path.join(folder, 'Chapter 2.cbz'));
   ok(z2.map(e => e.name).join() === '001.png,002.png,003.png,ComicInfo.xml', 'a downloaded chapter: its 3 pages in order and ComicInfo.xml');
   ok(pr && pr.downloads.running === 1, 'the run is its own process (shown on the Processes page)');
+  ok(dlRow && dlRow.name === job.name && dlRow.pid && dlRow.pid !== pr.server.pid && dlRow.rss > 0 && dlRow.cpuMs != null && pr.all.some(r => r.kind === 'server' && r.pid === pr.server.pid && r.rss > 0),
+    `every process in one list: the server and the download run, with memory and CPU (${JSON.stringify(dlRow)})`);
   const tasksNow = (await call('GET', '/api/tasks')).data;
   const tk = tasksNow && (tasksNow.recent || []).find(x => x.kind === 'download');
   ok(tk && tk.status === 'done' && /2 downloaded/.test(tk.summary), `a task with its log (${tk && tk.summary})`);

@@ -86,6 +86,7 @@ if (require.main === module && process.send) {
     catch (e) { process.send({ type: 'error', reqId, message: e.message }); }
   });
   process.send({ type: 'ready' });
+  require('./procstats').report(m => process.send(m)); // (its memory and CPU, for the Processes page)
 }
 
 module.exports = { run };

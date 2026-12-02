@@ -24,14 +24,28 @@ const keepStats = { files: null, bytes: null, moved: 0 };
 async function keepGet(name) {
   const buf = await fs.promises.readFile(path.join(KEEP_DIR, name)).catch(() => null);
   if (!buf) return null;
-  const type = await fs.promises.readFile(path.join(KEEP_DIR, name + '.type'), 'utf8').catch(() => 'image/jpeg');
-  return { buf, type: type.trim() || 'image/jpeg' };
+  return { buf, type: await typeOf(path.join(KEEP_DIR, name), buf) };
+}
+// An image file's type: its ".type" file, else what its first bytes say (a ".type" not written yet), else JPEG
+async function typeOf(file, buf) {
+  const t = await fs.promises.readFile(file + '.type', 'utf8').catch(() => '');
+  return t.trim() || coverfile.sniff(buf) || 'image/jpeg';
+}
+// Covers known to be in the kept folder (so a memory hit doesn't look at the disk each time)
+const keptKnown = new Set();
+function ensureKept(name, v) {
+  if (keptKnown.size > 50000) keptKnown.clear();
+  keptKnown.add(name);
+  fs.promises.stat(path.join(KEEP_DIR, name)).then(() => null, () => keepSet(name, v).then(() => removeCached(name)))
+    .catch(() => keptKnown.delete(name));
 }
 async function keepSet(name, v) {
+  keptKnown.add(name);
   await fs.promises.mkdir(KEEP_DIR, { recursive: true });
   const had = await fs.promises.stat(path.join(KEEP_DIR, name)).catch(() => null);
-  await fs.promises.writeFile(path.join(KEEP_DIR, name), v.buf);
+  // (its type first: a reader that finds the image finds its type too)
   await fs.promises.writeFile(path.join(KEEP_DIR, name + '.type'), v.type);
+  await fs.promises.writeFile(path.join(KEEP_DIR, name), v.buf);
   if (keepStats.files != null) { if (!had) keepStats.files++; keepStats.bytes += v.buf.length - (had ? had.size : 0); }
 }
 // (a cover moved to the kept folder: out of the cache folder, its count updated)
@@ -90,14 +104,13 @@ async function diskCount() {
 async function diskGet(name) {
   const buf = await fs.promises.readFile(path.join(DIR, name)).catch(() => null);
   if (!buf) return null;
-  const type = await fs.promises.readFile(path.join(DIR, name + '.type'), 'utf8').catch(() => 'image/jpeg');
-  return { buf, type: type.trim() || 'image/jpeg' };
+  return { buf, type: await typeOf(path.join(DIR, name), buf) };
 }
 async function diskSet(name, v) {
   await fs.promises.mkdir(DIR, { recursive: true });
   const had = await fs.promises.stat(path.join(DIR, name)).catch(() => null);
-  await fs.promises.writeFile(path.join(DIR, name), v.buf);
   await fs.promises.writeFile(path.join(DIR, name + '.type'), v.type);
+  await fs.promises.writeFile(path.join(DIR, name), v.buf);
   const d = await diskCount();
   if (had) d.bytes -= had.size; else d.files++;
   d.bytes += v.buf.length;
@@ -169,9 +182,14 @@ async function image({ url, referer, keep = false }, { warming = false } = {}) {
   if (!publicUrl(url, ALLOW_LOCAL)) throw err(404, 'noCover');
   const name = nameOf(url), etag = etagOf(name);
   const m = lru.get(name);
-  if (m) { if (!warming) stats.memoryHits++; return Object.assign({ etag, fetched: false }, m); }
+  if (m) {
+    if (!warming) stats.memoryHits++;
+    // (a work's cover in memory from a list's thumbnail, never kept yet: kept now too)
+    if (keep && !keptKnown.has(name)) ensureKept(name, m);
+    return Object.assign({ etag, fetched: false }, m);
+  }
   const k = keep ? await keepGet(name) : null;
-  if (k) { if (!warming) stats.diskHits++; lru.set(name, k); return Object.assign({ etag, fetched: false }, k); }
+  if (k) { keptKnown.add(name); if (!warming) stats.diskHits++; lru.set(name, k); return Object.assign({ etag, fetched: false }, k); }
   const d = await diskGet(name);
   if (d) {
     if (!warming) stats.diskHits++;
@@ -271,6 +289,7 @@ const handlers = {
     for (const url of Array.isArray(urls) ? urls : []) {
       const name = nameOf(String(url || ''));
       lru.delete && lru.delete(name);
+      keptKnown.delete(name);
       const st = await fs.promises.stat(path.join(KEEP_DIR, name)).catch(() => null);
       if (!st) continue;
       await fs.promises.rm(path.join(KEEP_DIR, name), { force: true });
@@ -295,6 +314,6 @@ const info = () => Object.assign({}, lru.info(), stats, {
   disk: disk ? { files: disk.files, bytes: disk.bytes, maxBytes: cfg.diskMb * 1024 * 1024 } : null,
   kept: keepStats.files != null ? { files: keepStats.files, bytes: keepStats.bytes, moved: keepStats.moved } : null,
   failedNow: [...failedUntil.values()].filter(t => t > Date.now()).length,
-  warm: { running: warm.running, total: warm.total, done: warm.done, added: warm.added, failed: warm.failed, waiting: [...warm.queue.values()].reduce((a, l) => a + l.length, 0), perMin: cfg.perMin, finishedAt: warm.finishedAt }
+  warm: { running: warm.running, total: warm.total, done: warm.done, added: warm.added, failed: warm.failed, waiting: [...warm.queue.values()].reduce((a, l) => a + l.length, 0), perMin: cfg.perMin, startedAt: warm.startedAt, finishedAt: warm.finishedAt }
 });
 module.exports = { handlers, info, DIR, KEEP_DIR };

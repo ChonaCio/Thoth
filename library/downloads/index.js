@@ -206,11 +206,26 @@ function versionsOf(job, it) {
 }
 const safeName = s => String(s || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim().slice(0, 150) || 'Untitled';
 const numText = n => { const x = parseFloat(n); return Number.isFinite(x) ? String(x) : null; };
+// A site's label that isn't a chapter's name ("Oneshot" on every chapter, "New", "Read online": naming.isLabel), or
+// a chapter word alone: left out of a numbered chapter's file name and title
+const { isLabel } = require('../naming');
+const GENERIC_TITLE = { test: s => isLabel(s) || /^[\s([]*(?:chapter|episode|ch\.?|ep\.?|-+)[\s)\]!.]*$/i.test(String(s || '').trim()) };
+// A numbered chapter's own name, or '' (just its number — "Chapter 12", "Ep. 12", "12" — or a site's label)
+function chapterName(c) {
+  const n = numText(c.n), t = String(c.t || '').trim();
+  if (!t || !n) return t;
+  if (GENERIC_TITLE.test(t)) return '';
+  if (/^(ch(apter|ap)?\.?|ep(isode)?\.?|#)?\s*[\d.]+$/i.test(t)) return '';
+  // ("Chapter 12" or "Chapter 12: The Name": the name only; "Chapter 12 - Oneshot": nothing)
+  const m = new RegExp('^(?:(?:ch(?:apter|ap)?|ep(?:isode)?)\\.?\\s*)?0*' + n.replace('.', '\\.') + '\\b\\s*[:.\\-–—|]*\\s*(.*)$', 'i').exec(t);
+  if (m) return m[1] && !GENERIC_TITLE.test(m[1]) ? m[1].trim() : '';
+  return t;
+}
 // The file a chapter is saved as, Thoth's way: "Chapter 12.cbz", "Chapter 12 - The Name.cbz"
 function chapterFileName(c) {
   const n = numText(c.n);
-  const name = c.t && !/^(ch(apter|ap)?\.?|ep(isode)?\.?|#)?\s*[\d.]+$/i.test(c.t.trim()) && !(n && new RegExp('^(ch(apter)?\\.?\\s*)?0*' + n.replace('.', '\\.') + '\\b', 'i').test(c.t.trim())) ? c.t : '';
   if (!n) return safeName(c.t || 'Chapter') + '.cbz';
+  const name = chapterName(c);
   return safeName(`Chapter ${n}${name ? ' - ' + name : ''}`).slice(0, 140) + '.cbz';
 }
 // Where a version of a work goes in the library: its series' folder when the library has it, else a new folder
@@ -269,9 +284,39 @@ function versionChapters(job, w, v, state) {
     const inLibrary = Boolean(numText(c.n) && target.have.has(numText(c.n)));
     out.push({ key, n: c.n, t: c.t, d: c.d, edition: v.edition, links, state: st, inLibrary, file: path.join(target.folder, chapterFileName(c)), meta: d });
   }
+  splitChapters(out);
   return { target, chapters: out.sort((a, b) => (parseFloat(a.n) || 0) - (parseFloat(b.n) || 0)) };
 }
-const statusOf = c => (c.state && c.state.status === 'done') || c.inLibrary ? 'done' : c.state ? c.state.status : !c.links.length ? 'nosource' : c.links.every(l => l.pr) ? 'locked' : 'pending';
+// A chapter one site has whole (5) and another split in parts (5.1, 5.2): only one of the two is downloaded, the
+// whole one first. A decimal chapter is a part of N only when none of the sites that have it has N itself (a site
+// with both 5 and 5.5 has an extra chapter 5.5, downloaded as usual). Sets c.covered on the ones not downloaded:
+//   { by: 'whole', n: '5' }          a part, when the whole chapter is downloaded (or will be)
+//   { by: 'parts', parts: ['5.1'] }  the whole chapter, when its parts were downloaded already, or the whole one
+//                                    can't be had (premium everywhere, failed) and the parts are downloaded instead
+function splitChapters(chapters) {
+  const isDone = c => Boolean((c.state && c.state.status === 'done') || c.inLibrary);
+  const wholeOf = new Map();
+  for (const c of chapters) { const x = parseFloat(c.n); if (Number.isInteger(x) && c.links.length) wholeOf.set(x, c); }
+  const parts = new Map(); // whole chapter → its parts
+  for (const c of chapters) {
+    const x = parseFloat(c.n);
+    if (!Number.isFinite(x) || Number.isInteger(x) || !c.links.length) continue;
+    const w = wholeOf.get(Math.floor(x));
+    if (!w) continue;
+    const wholeSites = new Set(w.links.map(l => l.sourceId));
+    if (c.links.some(l => wholeSites.has(l.sourceId))) continue; // (an extra chapter of a site that has the whole one)
+    if (!parts.has(w)) parts.set(w, []);
+    parts.get(w).push(c);
+  }
+  for (const [w, ps] of parts) {
+    const names = ps.map(p => numText(p.n) || p.n);
+    const wholeCanBeHad = w.links.some(l => !l.pr) && !(w.state && (w.state.status === 'failed' || w.state.status === 'locked'));
+    if (isDone(w)) { for (const p of ps) if (!isDone(p)) p.covered = { by: 'whole', n: numText(w.n) }; }
+    else if (ps.some(isDone) || !wholeCanBeHad) w.covered = { by: 'parts', parts: names };
+    else for (const p of ps) p.covered = { by: 'whole', n: numText(w.n) };
+  }
+}
+const statusOf = c => (c.state && c.state.status === 'done') || c.inLibrary ? 'done' : c.covered ? 'covered' : c.state ? c.state.status : !c.links.length ? 'nosource' : c.links.every(l => l.pr) ? 'locked' : 'pending';
 // What a run downloads: per work in the job's order, the chapters not downloaded yet (new ones; locked ones, which
 // may be free now; failed ones once a day, or all on a full pass; on a full pass also downloaded ones whose file is
 // gone), up to maxPerRun
@@ -286,12 +331,13 @@ function plan(job, { full = false } = {}) {
       try { vc = versionChapters(job, w, v, state); } catch { continue; }
       for (const c of vc.chapters) {
         if (c.inLibrary || !c.links.length) continue;
+        if (c.covered) continue; // (split chapters: the whole one, or its parts, is downloaded instead)
         const st = c.state;
         if (st && st.status === 'done' && !(full && st.file && !fs.existsSync(st.file))) continue;
         if (st && st.status === 'failed' && !full && now - Date.parse(st.at || 0) < FAILED_RETRY_MS) continue;
         if (c.links.every(l => l.pr) && st && st.status === 'locked' && !full) continue; // (still premium everywhere: nothing to ask)
         const m = c.meta;
-        chapters.push({ key: c.key, workKey: w.key, workTitle: w.title, edition: v.edition, n: c.n != null ? numText(c.n) || c.n : null, t: c.t || '', l: (c.links.find(l => l.l) || {}).l || null,
+        chapters.push({ key: c.key, workKey: w.key, workTitle: w.title, edition: v.edition, n: c.n != null ? numText(c.n) || c.n : null, t: chapterName(c), l: (c.links.find(l => l.l) || {}).l || null,
           file: c.file, links: c.links.map(l => ({ sourceId: l.sourceId, u: l.u, pr: Boolean(l.pr) })),
           meta: { series: path.basename(vc.target.folder), authors: (m.authors || []).slice(0, 8), genres: (m.genres || []).slice(0, 20), summary: String(m.summary || '').slice(0, 4000) } });
         if (job.maxPerRun && chapters.length >= job.maxPerRun) return chapters;
@@ -477,7 +523,7 @@ function workRow(job, w, state) {
     for (const c of vc.chapters) {
       row.chapters++;
       const s = statusOf(c);
-      if (s === 'done') row.done++; else if (s === 'locked') row.locked++; else if (s === 'failed') row.failed++; else if (s === 'pending') row.pending++;
+      if (s === 'done' || s === 'covered') row.done++; else if (s === 'locked') row.locked++; else if (s === 'failed') row.failed++; else if (s === 'pending') row.pending++;
     }
   }
   return row;
@@ -497,7 +543,7 @@ function workChapters(id, key) {
     versions: versionsOf(j, w.item).map(v => {
       const vc = versionChapters(j, w, v, state);
       return { edition: v.edition, folder: path.relative(db.libraries[j.libraryId].root, vc.target.folder), chapters: vc.chapters.map(c => ({
-        n: c.n, t: c.t, d: c.d, status: statusOf(c), inLibrary: c.inLibrary, file: path.basename(c.file),
+        n: c.n, t: c.t, d: c.d, status: statusOf(c), inLibrary: c.inLibrary, file: path.basename(c.file), covered: c.covered || null,
         source: c.state && c.state.sourceName || null, pages: c.state && c.state.pages || null, bytes: c.state && c.state.bytes || null, width: c.state && c.state.width || null,
         error: c.state && c.state.status !== 'done' ? c.state.error || null : null, at: c.state ? c.state.at || null : null,
         links: c.links.map(l => ({ source: names(l.sourceId), u: l.u, pr: Boolean(l.pr) }))
@@ -515,6 +561,22 @@ function retry(id, key = null) {
   fs.mkdirSync(jobDir(j.id), { recursive: true });
   fs.writeFileSync(path.join(jobDir(j.id), 'state.json'), JSON.stringify(state));
   return { retried: n };
+}
+// Files renamed by a file job (old path → new path): the jobs' records of downloaded chapters follow, so a full pass
+// doesn't take them for gone (a job downloading now keeps its records: its chapters are found by number anyway)
+function renamedFiles(moves) {
+  let n = 0;
+  for (const j of Object.values(db.downloadJobs)) {
+    if (liveRun(j.id)) continue;
+    const state = readState(j.id);
+    let changed = false;
+    for (const s of Object.values(state.chapters || {})) {
+      const to = s.file && moves.get(path.resolve(s.file));
+      if (to && fs.existsSync(to) && !fs.existsSync(s.file)) { s.file = to; changed = true; n++; }
+    }
+    if (changed) fs.writeFileSync(path.join(jobDir(j.id), 'state.json'), JSON.stringify(state));
+  }
+  return n;
 }
 // Catalog work key → the jobs it's in ([{ id, name }]), for the catalog's marks; built once per data version
 let jobIndexMemo = { ver: null, map: null };
@@ -545,7 +607,7 @@ function info() {
   const runs = [];
   for (const [id, j] of Object.entries(db.downloadJobs)) {
     const p = liveRun(id);
-    if (p) runs.push({ jobId: id, name: j.name, pid: p.pid || null, phase: p.phase || 'downloading', full: Boolean(p.full), startedAt: p.startedAt || null, done: p.done || 0, total: p.total || 0, ok: p.ok || 0, failed: p.failed || 0, locked: p.locked || 0, current: (p.current || []).slice(0, 4) });
+    if (p) runs.push({ jobId: id, name: j.name, pid: p.pid || null, mem: p.mem || null, phase: p.phase || 'downloading', full: Boolean(p.full), startedAt: p.startedAt || null, done: p.done || 0, total: p.total || 0, ok: p.ok || 0, failed: p.failed || 0, locked: p.locked || 0, current: (p.current || []).slice(0, 4) });
   }
   const next = Object.values(db.downloadJobs).filter(j => j.enabled && j.nextRunAt).sort((a, b) => String(a.nextRunAt).localeCompare(String(b.nextRunAt)))[0];
   return { jobs: Object.keys(db.downloadJobs).length, running: runs.length, runs, maxRuns: MAX_RUNS(),
@@ -553,5 +615,5 @@ function info() {
     next: next ? { jobId: next.id, name: next.name, at: next.nextRunAt } : null };
 }
 
-module.exports = { list, get, createJob, updateJob, removeJob, addWorks, removeWork, restoreExcluded, workChapters, retry, run, stop, start, pump, plan, planFor, jobsOfWork, info, markItems, jobIndex,
+module.exports = { splitChapters, statusOf, renamedFiles, list, get, createJob, updateJob, removeJob, addWorks, removeWork, restoreExcluded, workChapters, retry, run, stop, start, pump, plan, planFor, jobsOfWork, info, markItems, jobIndex,
   nextRun, cleanSchedule, chapterFileName, VERSIONS };

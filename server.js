@@ -189,7 +189,9 @@ async function handleApi(req, res, url) {
         catalog: require('./library/catalog').info(),
         downloads: require('./library/downloads').info(),
         caches: require('./library/cache/client').allInfo(), // Pages, Covers, Works, Search: a process each
-        tasks: { running: tasks.list().running.length }
+        tasks: { running: tasks.list().running.length },
+        // every process running now, one row each (pid, memory, CPU, what it works for)
+        all: require('./library/proclist').processList()
       });
     }
     // ---- server settings (administrators) ----
@@ -318,6 +320,7 @@ require('./library/catalog').startSchedule(); // external catalog: scheduled cra
 require('./library/downloads').start(); // download jobs: runs still going, scheduled runs
 require('./library/cache/client').warmAll(); // caches saved to disk: back before the first request
 tasks.startCleanup(); // task log files older than Server settings → logRetentionDays
+require('./library/background').start(); // covers read ahead by the caches: tasks too
 
   scanner.startSchedule();
 });

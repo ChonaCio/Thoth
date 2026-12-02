@@ -339,7 +339,12 @@
   }
 
   /* ---------------- one work's chapters in a job ---------------- */
-  var STATUS_ICON = { done: 'check', pending: 'history', locked: 'lock', failed: 'close', nosource: 'block' };
+  var STATUS_ICON = { done: 'check', pending: 'history', locked: 'lock', failed: 'close', nosource: 'block', covered: 'call_split' };
+  // A split chapter not downloaded: "Downloaded as chapter 5 (whole)" / "Downloaded as its parts 5.1, 5.2"
+  function coveredText(c) {
+    var v = c.covered || {};
+    return v.by === 'whole' ? t('dl.coveredByWhole', { n: v.n }) : t('dl.coveredByParts', { parts: (v.parts || []).join(', ') });
+  }
   function openWork(route) {
     var job = route.query.get('job'), key = route.query.get('key');
     var w = { job: job, key: key, data: null, error: null, jobName: null };
@@ -360,7 +365,7 @@
     var stuck = count('failed') + count('locked');
     return back + '<h1 class="page-title">' + esc(d.title) + '</h1>' +
       '<p class="page-lead">' + esc(t('dl.workLead')) + '</p>' +
-      '<div class="toolbar"><div class="toolbar__group dl-counts">' + ['done', 'pending', 'locked', 'failed'].map(function (s) {
+      '<div class="toolbar"><div class="toolbar__group dl-counts">' + ['done', 'pending', 'locked', 'failed'].concat(count('covered') ? ['covered'] : []).map(function (s) {
         return '<span class="dl-stat dl-stat--' + s + '">' + icon(STATUS_ICON[s]) + esc(t('dl.status.' + s)) + ' ' + count(s) + '</span>';
       }).join('') + '</div>' +
       (stuck ? '<button type="button" class="btn btn--outline btn--small" data-dl="retry" data-key="' + esc(d.key) + '" data-job="' + esc(w.job) + '">' + icon('restart_alt') + esc(t('dl.retry')) + '</button>' : '') + '</div>' +
@@ -370,6 +375,7 @@
             ' <span class="muted small">' + icon('folder') + esc(v.folder) + '</span></h2>' +
           (v.chapters.length ? '<ul class="dl-chapters">' + v.chapters.map(function (c) {
             var detail = c.status === 'done' ? (c.inLibrary && !c.source ? t('dl.inLibraryAlready') : [c.source, c.pages ? t('dl.pages', { count: c.pages }) : '', c.bytes ? fmtSize(c.bytes) : '', c.width ? c.width + ' px' : ''].filter(Boolean).join(' · '))
+              : c.status === 'covered' ? coveredText(c)
               : c.status === 'pending' ? t('dl.pendingHelp') : c.status === 'nosource' ? t('dl.noSourceHelp') : (c.error || (c.status === 'locked' ? t('dl.lockedHelp') : ''));
             return '<li class="dl-ch dl-ch--' + c.status + '"><span class="dl-ch__st" title="' + esc(t('dl.status.' + c.status)) + '">' + icon(STATUS_ICON[c.status] || 'help') + '</span>' +
               '<span class="dl-ch__n">' + esc(c.n != null ? c.n : '—') + '</span>' +

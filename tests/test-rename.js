@@ -39,7 +39,8 @@ async function until(fn, ms = 30000) { const t0 = Date.now(); while (Date.now() 
   const expect = { 'chapter-0.cbz': 'Chapter 0.cbz', 'chapter-1.cbz': 'Chapter 1.cbz', 'chapter-1.1.cbz': 'Chapter 1.1.cbz', 'chapter-1x1.cbz': 'Chapter 1.1.cbz', 'chapter-2x5.cbz': 'Chapter 2.5.cbz', 'Chapter 001.cbz': 'Chapter 1.cbz', 'ch.007.5.cbz': 'Chapter 7.5.cbz',
     'chapter-83-the-end.cbz': 'Chapter 83 - The End.cbz', 'chapter-010-re-zero.cbz': 'Chapter 10 - Re Zero.cbz', 'Chapter 5 - Spider-Man.cbz': null, 'chapter 0.cbz': null, 'CHAPTER 7.CBZ': null,
     'chapter-1-chapter name.cbz': 'Chapter 1 - Chapter Name.cbz', 'ch_12_the_end.cbz': 'Chapter 12 - The End.cbz', 'vol.3.cbz': 'Volume 3.cbz',
-    'Chapter 1.cbz': null, 'Chapter 1 - Chapter Name.cbz': null, 'Saga 001.cbz': null, 'EP-4.pdf': 'Episode 4.pdf' };
+    'Chapter 1.cbz': null, 'Chapter 1 - Chapter Name.cbz': null, 'Saga 001.cbz': null, 'EP-4.pdf': 'Episode 4.pdf',
+    'Chapter 5 - Oneshot.cbz': 'Chapter 5.cbz', 'chapter-6-one-shot.cbz': 'Chapter 6.cbz', 'Chapter 7 - NEW.cbz': 'Chapter 7.cbz', 'Chapter 9 - Final.cbz': null };
   ok(Object.entries(expect).every(([from, to]) => rules.proposedName(from) === to), 'naming rules: every example gives the expected name (and good names are left alone)');
   // English titles first
   const { preferEnglish, taggedEnglish } = require(path.join(APP, 'library', 'titles.js'));
@@ -184,6 +185,15 @@ async function until(fn, ms = 30000) { const t0 = Date.now(); while (Date.now() 
   ok(fs.existsSync(path.join(SEQ, 'Chapter 115.cbz')), '“rename all” leaves the guess alone (it isn’t selected)');
   gj = await doneJob({ all: true, library: L, include: [g.bookId] });
   ok(gj.renamed === 1 && fs.existsSync(path.join(SEQ, 'Chapter 11.5.cbz')), 'ticked, it’s renamed to 11.5');
+
+  // ---- chapter files named with a site's label ("Chapter 5 - Oneshot.cbz"): renamed by themselves after a scan ----
+  const LAB = path.join(MEDIA, 'Labels');
+  ['Chapter 5 - Oneshot.cbz', 'Chapter 6 - New.cbz', 'Chapter 7 - The End.cbz', 'Chapter 8 - Oneshot.cbz', 'Chapter 8.cbz', 'chapter-9.cbz'].forEach(f => book(path.join(LAB, f)));
+  await call('POST', `/api/libraries/${L}/scan`, {});
+  const labDisk = await until(() => { const d = fs.readdirSync(LAB).sort(); return d.includes('Chapter 5.cbz') && d.includes('Chapter 6.cbz') && d; }, 30000).catch(() => fs.readdirSync(LAB).sort());
+  const labTask = await until(async () => ((await call('GET', '/api/tasks')).data.recent || []).find(x => x.kind === 'files' && /by Thoth/.test(x.title)), 10000).catch(() => null);
+  ok(labDisk.join('|') === 'Chapter 5.cbz|Chapter 6.cbz|Chapter 7 - The End.cbz|Chapter 8 - Oneshot.cbz|Chapter 8.cbz|chapter-9.cbz' && labTask && /renamed 2/.test(labTask.summary),
+    `a site's label after the number is taken off by itself (a real name stays; a name taken already stays; other proposals are left for you) (${labDisk.join(', ')}; ${labTask && labTask.summary})`);
 
   // ---- pages and covers: media service ----
   const anyBook = (await call('GET', `/api/series/${workA.id}`)).data.books[0];

@@ -35,14 +35,19 @@ function cleanName(s, spaced) {
 function titleCase(s) {
   return s.split(' ').map(w => (w ? w[0].toLocaleUpperCase() + w.slice(1) : w)).join(' ');
 }
+// A site's label where a numbered chapter's name would be ("Oneshot" on every chapter, "New", "Read online"): not a
+// name. Shared by the renamer, names read on sites and downloads' file names. ("The End", "Final" can be a
+// chapter's real name: kept.)
+const LABEL = /^[\s([【「]*(?:one[\s_-]*shot|new|hot|read(?:\s+(?:now|online))?|free|untitled|no title|n\/a)[\s)\]】」!.]*$/i;
+const isLabel = s => LABEL.test(String(s || '').trim());
 // The name a file should have, or null when it already does (capitalization aside: a change of case only is
-// not proposed) or doesn't follow a known pattern
+// not proposed) or doesn't follow a known pattern. A site's label after the number goes ("Chapter 5 - Oneshot")
 function proposedName(fileName) {
   const ext = path.extname(fileName);
   const base = fileName.slice(0, fileName.length - ext.length);
   const p = parse(base);
   if (!p) return null;
-  const name = p.name ? ' - ' + titleCase(p.name.replace(/^-\s*/, '')) : '';
+  const name = p.name && !isLabel(p.name.replace(/^-\s*/, '')) ? ' - ' + titleCase(p.name.replace(/^-\s*/, '')) : '';
   const next = `${p.word} ${p.number}${name}${ext}`;
   return next.toLowerCase() === fileName.toLowerCase() ? null : next;
 }
@@ -141,7 +146,8 @@ function chapterTitle(raw, givenNumber) {
   rest = unbalanced(rest.replace(SEP, '')).replace(SEP, '').replace(/\s+/g, ' ').trim();
   const wrapped = /^([【「『{])([^【「『{}】」』]*)([】」』}])$/.exec(rest); // ("【Final】" → Final, as "[Final]")
   if (wrapped && PAIRS[wrapped[3]] === wrapped[1]) rest = wrapped[2].trim();
+  if (isLabel(rest)) rest = ''; // ("Chapter 5 - Oneshot": a site's label, not the chapter's name)
   return { name: `${word} ${number}${rest ? ' - ' + titleCase(rest) : ''}`, n: number, v };
 }
 
-module.exports = { KINDS, parse, cleanNumber, cleanName, titleCase, proposedName, nameWithNumber, chapterTitle };
+module.exports = { KINDS, parse, cleanNumber, cleanName, titleCase, proposedName, nameWithNumber, chapterTitle, isLabel };

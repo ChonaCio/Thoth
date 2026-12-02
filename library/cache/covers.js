@@ -94,5 +94,5 @@ const handlers = {
   },
   clear() { lru.clear(); return true; }
 };
-const info = () => Object.assign({ warm: { running: warm.running, total: warm.total, done: warm.done, added: warm.added, finishedAt: warm.finishedAt } }, lru.info(), stats);
+const info = () => Object.assign({ warm: { running: warm.running, total: warm.total, done: warm.done, added: warm.added, startedAt: warm.startedAt, finishedAt: warm.finishedAt } }, lru.info(), stats);
 module.exports = { handlers, info, THUMB_DIR };
