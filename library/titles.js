@@ -213,4 +213,25 @@ function splitTitles(text, opts = {}) {
   return [...new Set(out.map(t => back(t).replace(/\s+/g, ' ').trim()).filter(Boolean))];
 }
 
-module.exports = { englishScore, isEnglishTag, taggedEnglish, preferEnglish, looksEnglish, splitTitles, parseTitle, EDITION_ORDER };
+// A work's "title" that is a label the site shows next to it, not its name: its status ("On going", "Completed"), a
+// badge ("New", "Hot"), a kind ("Manhwa"), a button ("Read now"), or nothing. A crawl that reads one takes another
+// title instead (goodTitle).
+const NOT_A_TITLE = /^[\s([【「#*•·|:-]*(?:on[\s_-]*going|ongoing|on[\s_-]*hold|completed?|complete|finished|ended|end|hiatus|dropped|cancell?ed|discontinued|releasing|publishing|upcoming|coming soon|status|new|hot|updated?|up|free|premium|locked|vip|top|trending|popular|manga|manhwa|manhua|webtoon|comics?|novel|read(?:\s+(?:now|more|online|first|last))?|start reading|continue reading|bookmark|untitled|no title|n\/a|unknown|null|undefined|title)[\s)\]】」!.:*-]*$/i;
+const isNotTitle = t => { const s = String(t == null ? '' : t).replace(/\s+/g, ' ').trim(); return !s || NOT_A_TITLE.test(s) || /^[\d\s.,:/-]+$/.test(s); };
+// A title from a work's address: ".../manga/solo-leveling-ragnarok/" → "Solo Leveling Ragnarok" (ids and numbers at
+// the end dropped: "…/series/solo-leveling-0f3a9c21", "…/title/12345-solo-leveling")
+function titleFromUrl(url) {
+  let seg = '';
+  try { seg = decodeURIComponent(new URL(String(url)).pathname).split('/').filter(Boolean).pop() || ''; } catch { return ''; }
+  seg = seg.replace(/\.(?:html?|php|aspx?)$/i, '').replace(/^\d+[-_]+/, '').replace(/[-_]+(?:[0-9a-f]{6,}|\d{3,})$/i, '');
+  const words = seg.split(/[-_+\s]+/).filter(Boolean);
+  if (!words.length || words.every(w => /^\d+$/.test(w))) return '';
+  return words.map(w => w[0].toLocaleUpperCase() + w.slice(1)).join(' ');
+}
+// The first of these that is a title (not a status, badge or empty), or ''
+function goodTitle(candidates) {
+  for (const c of candidates) if (!isNotTitle(c)) return String(c).replace(/\s+/g, ' ').trim();
+  return '';
+}
+
+module.exports = { isNotTitle, titleFromUrl, goodTitle, englishScore, isEnglishTag, taggedEnglish, preferEnglish, looksEnglish, splitTitles, parseTitle, EDITION_ORDER };

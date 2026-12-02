@@ -711,6 +711,13 @@ sites added as **sources**, with its metadata and chapter list.
 - **Source buttons.** Each source card has the same buttons in the same places: crawling on the left (*Update* or
   *Crawl*, *Full crawl*, *Stop*, *Clean crawl…*), the source on the right (*Test*, *Edit*, *Remove*). One that
   can't be used right now is greyed out and says why on hover (e.g. *Stop* when nothing is running).
+- **Wrong titles ("On going").** A label a site shows next to a work — its status ("On going", "Completed"), a
+  badge ("New", "Hot"), a kind ("Manhwa"), a button ("Read now") — is never taken as the work's name: a crawl takes
+  the page's other titles (its heading, og:title), the list's, or one from the work's address
+  (`…/manga/solo-leveling-ragnarok/` → *Solo Leveling Ragnarok*). Works an older crawl stored that way are shown
+  with such a title at once (no crawl needed), and the source card gets **Fix N wrong title(s)**: it reads only
+  those works' pages again for their real name — the site isn't listed, nothing is dropped, and it doesn't count
+  as a crawl (the next *Update* still looks at everything since the last one). Their merges and grouping stay.
 - **Big sitemaps.** Pages are read up to 8 MB; sitemaps up to 64 MB (the sitemaps.org limit is 50 MB
   uncompressed), `.xml.gz` ones too once unpacked.
 - **Clean crawl.** *Clean crawl…* (Sources tab toolbar, and on each source) removes what was crawled — works,

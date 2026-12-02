@@ -38,7 +38,7 @@ const log = (...a) => {
   if (job.logFile) try { fs.appendFileSync(job.logFile, new Date().toISOString().replace('T', ' ').slice(0, 19) + ' ' + a.join(' ').replace(/^\[crawler\] /, '') + '\n'); } catch { /* best effort */ }
 };
 log(`[crawler] ${job.mode} crawl of "${job.source.name}" (pid ${process.pid})`);
-worker.crawl({ reqId: 1, source: job.source, dir, mode: job.mode, allowLocal: Boolean(job.allowLocal), concurrency: job.concurrency }, m => {
+worker.crawl({ reqId: 1, source: job.source, dir, mode: job.mode, sids: job.sids || null, allowLocal: Boolean(job.allowLocal), concurrency: job.concurrency }, m => {
   if (m.type === 'progress') { state.progress = Object.assign({}, m, { type: undefined, reqId: undefined }); }
   else if (m.type === 'log') log(m.line);
 }).then(result => {

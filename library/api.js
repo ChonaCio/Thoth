@@ -928,7 +928,7 @@ async function handle(ctx) {
       if (method === 'DELETE') { catalog.removeSource(m[1]); console.log(`[catalog] ${user.username} removed a source`); return send(200, { ok: true }); }
     }
     if ((m = /^\/api\/catalog\/sources\/([\w-]+)\/crawl$/.exec(p)) && method === 'POST') {
-      return send(202, { job: catalog.crawl(m[1], { mode: body.mode === 'update' ? 'update' : 'full' }) });
+      return send(202, { job: catalog.crawl(m[1], { mode: body.mode === 'update' || body.mode === 'titles' ? body.mode : 'full' }) });
     }
     if ((m = /^\/api\/catalog\/sources\/([\w-]+)\/stop$/.exec(p)) && method === 'POST') return send(200, { stopping: catalog.stopCrawl(m[1]) });
     // Site files (robots.txt, sitemaps) and pages for the wizard's picker

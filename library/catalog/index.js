@@ -10,7 +10,7 @@ const { fork, spawn } = require('child_process');
 const store = require('../db');
 const cstore = require('./store');
 const tasks = require('../tasks');
-const { preferEnglish, parseTitle, EDITION_ORDER } = require('../titles');
+const { preferEnglish, parseTitle, EDITION_ORDER, isNotTitle, goodTitle, titleFromUrl } = require('../titles');
 const { chapterTitle } = require('../naming');
 const { ADAPTERS, TYPES } = require('./adapters');
 const { publicUrl, UA } = require('./fetcher');
@@ -152,6 +152,8 @@ function sourceView(s) {
     lastCrawlAt: st.lastCrawlAt || null, lastCompleteAt: st.lastCompleteAt || null, lastError: st.lastError || null, lastStats: st.stats || null,
     interrupted: Boolean(st.running && !job), job, label: ADAPTERS[s.type].label, icon: Boolean(s.iconUrl),
     hidden: s.blacklist ? (catalogItems(), hiddenBySource.get(s.id) || 0) : 0,
+    // (works whose title the crawl read as a label — "On going" —, shown with another title; "Fix wrong titles")
+    badTitles: badTitleSids(s.id).length,
     access: accessView(s.access)
   });
 }
@@ -322,12 +324,20 @@ function sourceJob(id) {
   const p = liveCrawl(id);
   return p ? jobView(id, p) : null;
 }
+// A source's works whose title a crawl read as a label ("On going"): their site ids
+function badTitleSids(id) { try { return sourceWorks(id).filter(w => w.badTitle).map(w => w.sid); } catch { return []; } }
+// mode: 'full' | 'update' | 'titles' (only the works whose title is a label the site shows — "On going" — read again)
 function crawl(sourceId, { mode = 'full', reason = 'manual' } = {}) {
   const s = db.catalogSources[sourceId];
   if (!s) throw err(404, 'notFound');
   const current = sourceJob(sourceId);
   if (current) return current;
-  const job = { id: 'c' + Date.now().toString(36) + (++jobSeq), sourceId, mode: mode === 'update' ? 'update' : 'full', reason, createdAt: new Date().toISOString() };
+  let sids = null;
+  if (mode === 'titles') {
+    sids = badTitleSids(sourceId);
+    if (!sids.length) throw err(409, 'noBadTitles');
+  }
+  const job = { id: 'c' + Date.now().toString(36) + (++jobSeq), sourceId, mode: sids ? 'works' : mode === 'update' ? 'update' : 'full', sids, reason, createdAt: new Date().toISOString() };
   queue.push(job);
   pumpCrawls();
   return sourceJob(sourceId);
@@ -343,7 +353,7 @@ function startCrawl(job) {
   const startedAt = new Date();
   const logFile = tasks.logPathFor('crawl', job.id, startedAt);
   try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.writeFileSync(logFile, `# ${crawlTitle(s, job.mode)}\n`); } catch { /* best effort */ }
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ jobId: job.id, mode: job.mode, reason: job.reason, allowLocal: ALLOW_LOCAL, concurrency: crawlConcurrency(s), logFile,
+  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ jobId: job.id, mode: job.mode, sids: job.sids || null, reason: job.reason, allowLocal: ALLOW_LOCAL, concurrency: crawlConcurrency(s), logFile,
     source: Object.assign({}, s, { lastCrawlAt: st.lastCrawlAt || null }) }));
   crawlTask(s.id, job.id, job.mode, logFile, startedAt);
   fs.rmSync(path.join(dir, 'stop'), { force: true });
@@ -355,7 +365,7 @@ function startCrawl(job) {
   console.log(`[catalog] ${job.mode} crawl of "${s.name}" started as its own process (pid ${child.pid})`);
 }
 // A crawl as a task (Processes → Tasks): its progress read from its progress file, Stop through the stop file
-const crawlTitle = (s, mode) => `${mode === 'update' ? 'Update' : 'Crawl'} of "${s.name}"`;
+const crawlTitle = (s, mode) => (mode === 'works' ? `Reading again the works of "${s.name}" with a wrong title` : `${mode === 'update' ? 'Update' : 'Crawl'} of "${s.name}"`);
 function crawlTask(sourceId, jobId, mode, logFile, startedAt) {
   if (tasks.find(jobId)) return;
   const s = db.catalogSources[sourceId] || { name: sourceId };
@@ -600,7 +610,17 @@ function sourceWorks(id) {
     for (const k of ['title', 'rawTitle', 'summary']) if (typeof w[k] === 'string') w[k] = fixMojibake(w[k]);
     for (const k of ['altTitles', 'rawAltTitles', 'authors', 'genres']) if (Array.isArray(w[k])) w[k] = fixDeep(w[k]);
     const remove = db.catalogSettings.titleRemove || [];
-    const p = parseTitle(w.rawTitle || w.title, { sourceNames: names, remove });
+    // A "title" a crawl read that is a label the site shows next to the work ("On going", "Completed", "New"): shown
+    // with another of its titles, or one from its address, at once (no crawl needed); "Fix wrong titles" reads
+    // those works' pages again for their real name
+    let given = w.rawTitle || w.title;
+    if (isNotTitle(given)) {
+      const alt = goodTitle((w.rawAltTitles || w.altTitles || []).concat([titleFromUrl(w.url)]));
+      w.badTitle = String(given || '').trim() || '(none)';
+      if (alt) given = alt;
+      w.rawTitle = given;
+    } else delete w.badTitle;
+    const p = parseTitle(given, { sourceNames: names, remove });
     const alt = [...new Set((w.rawAltTitles || w.altTitles || []).map(a => parseTitle(a, { sourceNames: names, remove }).title).filter(a => a && a !== p.title))];
     // (the version an administrator set by hand wins over the title's; a kind the title names, "(Official Manhwa)",
     // is the type when the site gave none)

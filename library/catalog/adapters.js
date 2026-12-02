@@ -14,7 +14,7 @@ const list = v => [...new Set((v || []).map(x => String(x).trim()).filter(Boolea
 // Names in one line ("A, B; C"): authors. Titles go through splitTitles, which keeps "Love, Chunibyo & Other
 // Delusions" and "Fate/stay night" whole
 const splitAlt = s => list(String(s || '').split(/\s*(?:[,;\/|]|\n)\s*/));
-const { splitTitles } = require('../titles');
+const { splitTitles, goodTitle } = require('../titles');
 const altOf = (text, work, stub, sep) => splitTitles(text, { sep, known: [work && work.title, stub && stub.title] });
 const STATUS = s => { s = String(s || '').toLowerCase(); return /complete|finished|ended|end\b/.test(s) ? 'ended' : /hiatus|on hold/.test(s) ? 'hiatus' : /cancel|dropped|abandon/.test(s) ? 'abandoned' : /ongoing|publishing|releasing|updat|every/.test(s) ? 'ongoing' : 'unknown'; };
 const imgOf = el => el && (el.attr('data-src') || el.attr('data-lazy-src') || el.attr('data-original') || (el.attr('srcset') || '').split(/\s+/)[0] || el.attr('src'));
@@ -231,7 +231,7 @@ const webtoons = {
     const day = (doc.first('.day_info') || { text: () => '' }).text();
     const author = doc.first('.author_area');
     const work = Object.assign({}, stub, {
-      title: meta('og:title') || stub.title, cover: meta('og:image') || stub.cover,
+      title: goodTitle([meta('og:title'), stub.title]) || meta('og:title') || stub.title, cover: meta('og:image') || stub.cover,
       summary: (doc.first('p.summary') || { text: () => meta('og:description') || '' }).text(),
       genres: list(doc.select('h2.genre, .genre').map(g => g.text())).slice(0, 3),
       authors: author ? splitAlt(author.text().replace(/author info/i, '')) : stub.authors || [],
@@ -385,7 +385,7 @@ const madara = {
       return row ? (row.first('.summary-content') || row).text() : '';
     };
     const work = Object.assign({}, stub, {
-      title: pick(doc, '.post-title h1 || .post-title h3 || h1', res.url) || stub.title,
+      title: goodTitle([pick(doc, '.post-title h1 || .post-title h3', res.url), pick(doc, 'h1', res.url), stub.title]) || pick(doc, '.post-title h1 || .post-title h3 || h1', res.url) || stub.title,
       cover: pick(doc, '.summary_image img@src', res.url) || stub.cover,
       summary: (doc.first('.summary__content') || doc.first('.description-summary') || doc.first('.manga-excerpt') || { textBlock: () => '' }).textBlock(),
       authors: list(pick(doc, '.author-content a', res.url, true).concat(pick(doc, '.artist-content a', res.url, true))),
@@ -454,7 +454,7 @@ const mangareader = {
       return (row.first('i') || row.first('a') || row.first('td:last-child') || row.first('span') || row).text().replace(new RegExp('^' + label + '\\s*:?', 'i'), '').trim();
     };
     const work = Object.assign({}, stub, {
-      title: pick(doc, 'h1.entry-title || h1', res.url) || stub.title,
+      title: goodTitle([pick(doc, 'h1.entry-title', res.url), pick(doc, 'h1', res.url), stub.title]) || pick(doc, 'h1.entry-title || h1', res.url) || stub.title,
       cover: pick(doc, '.thumb img@src || .thumbook img@src', res.url) || stub.cover,
       summary: (doc.first('[itemprop=description]') || doc.first('.entry-content-single') || doc.first('.synp .entry-content') || { textBlock: () => '' }).textBlock(),
       genres: pick(doc, '.mgen a || .seriestugenre a || .genxed a', res.url, true),
@@ -723,7 +723,8 @@ const custom = {
     const altRaw = s.altTitles ? pick(doc, s.altTitles, res.url, true, cl.altTitles) : [];
     const yearText = pick(doc, s.year, res.url, false, cl.year);
     const work = Object.assign({}, stub, {
-      title: pick(doc, s.workTitle, res.url, false, cl.workTitle) || meta('og:title') || pick(doc, 'h1', res.url) || stub.title,
+      // (the first that is a title: a selector that caught a label — "On going" — gives way to the page's others)
+      title: goodTitle([pick(doc, s.workTitle, res.url, false, cl.workTitle), meta('og:title'), pick(doc, 'h1', res.url), stub.title]) || pick(doc, s.workTitle, res.url, false, cl.workTitle) || stub.title,
       cover: pick(doc, s.workCover, res.url) || abs(meta('og:image'), res.url) || stub.cover,
       summary: s.summary ? cleanValue((doc.first(s.summary) || { textBlock: () => '' }).textBlock(), cl.summary && Object.assign({}, cl.summary, { counts: false })) : (meta('og:description') || ''),
       // (authors given as one line, "A, B; C": one each)

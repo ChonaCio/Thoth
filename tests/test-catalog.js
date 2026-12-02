@@ -43,7 +43,8 @@ function madaraWork(slug) {
     <div class="summary__content"><p>About ${w.title}.</p></div>
     <div id="manga-chapters-holder" data-id="${slug}">${w.ajax ? '' : list}</div></body></html>`;
 }
-let m0, imgHits = 0, coverHits = 0, pgHits = 0;
+let m0, imgHits = 0, coverHits = 0, pgHits = 0, ogFixed = false;
+const ogHits = [];
 // A chapter page: a gray picture of blocks chosen by `seed` (the same seed at another size is the same picture)
 function pagePng(seed, w, h) {
   let s = [...String(seed)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -93,6 +94,10 @@ const site = http.createServer((req, res) => {
     const seed = PG_PAGES[m0[1]](m0[2])[Number(m0[3])];
     return seed ? send(200, m0[1] === 'b' ? pagePng(seed, 150, 225) : pagePng(seed, 200, 300), 'image/png') : send(404, 'no');
   }
+  // A site whose title selector catches the status label ("On going") on some works' pages
+  if (u.pathname === '/og/list') return send(200, '<div class="v"><a href="/og/w/sun-gate">Sun Gate</a></div><div class="v"><a href="/og/w/star-path-48213">On going</a></div>');
+  if (u.pathname === '/og/w/sun-gate') { ogHits.push(u.pathname); return send(200, '<h1>Sun Gate</h1>'); }
+  if (u.pathname === '/og/w/star-path-48213') { ogHits.push(u.pathname); return send(200, `<span class="st">${ogFixed ? 'Star Path Ragnarok' : 'On going'}</span><h1>Star Path</h1>`); }
   if (u.pathname.startsWith('/img/')) imgHits++;
   if (u.pathname.startsWith('/img/')) return send(200, png(20, 30, [200, 20, 20], 3), 'image/png');
   // Madara: two list pages, then the last page repeats (as such sites do)
@@ -433,6 +438,36 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
         `chapter compare stops from its task (${t2 ? t2.status + ': ' + t2.summary : 'no task'}; ${JSON.stringify(j2.jobs[sk] || null)})`);
     }
     for (const s of ps) await call('DELETE', `/api/catalog/sources/${s.id}`);
+  }
+  // A status label read as a work's title ("On going"): never kept as its name; works stored that way are shown with
+  // another title at once, and "Fix wrong titles" reads only their pages again
+  {
+    const T = require(path.join(APP, 'library', 'titles.js'));
+    ok(T.isNotTitle('On going') && T.isNotTitle(' ONGOING ') && T.isNotTitle('Completed') && T.isNotTitle('[New]') && T.isNotTitle('') && !T.isNotTitle('Solo Leveling') && !T.isNotTitle('The End of the World') &&
+      T.titleFromUrl('https://x.test/manga/solo-leveling-ragnarok/') === 'Solo Leveling Ragnarok' && T.titleFromUrl('https://x.test/series/star-path-0f3a9c21') === 'Star Path' && T.titleFromUrl('https://x.test/title/12345') === '',
+      'labels aren’t titles ("On going", "Completed", "[New]"); a title from a work’s address');
+    const og = (await call('POST', '/api/catalog/sources', { name: 'Status Site', type: 'custom', baseUrl: SITE, selectors: { listUrl: '/og/list', item: 'div.v', workTitle: '.st' } })).data.source;
+    await call('POST', `/api/catalog/sources/${og.id}/crawl`, { mode: 'full' });
+    await crawled(og.id);
+    const titles = async () => (await call('GET', `/api/catalog?source=${og.id}&limit=50`)).data.items.map(i => i.title).sort().join('|');
+    const first = await titles();
+    ok(first === 'Star Path|Sun Gate', `a crawl that reads "On going" as a title takes another (its address): ${first}`);
+    // (stored that way by an older crawl)
+    const cstore = require(path.join(APP, 'library', 'catalog', 'store.js'));
+    const odir = path.join(DATA, 'catalog', og.id), data = cstore.readWorks(odir);
+    for (const w of Object.values(data.works)) if (/star-path/.test(w.sid)) w.title = 'On going';
+    cstore.writeWorks(odir, data);
+    const shown = await titles();
+    const src1 = (await call('GET', '/api/catalog/sources')).data.sources.find(x => x.id === og.id);
+    ok(shown === 'Star Path|Sun Gate' && src1.badTitles === 1, `stored as "On going": shown with a title from its address at once, no crawl (${shown}; ${src1.badTitles} to fix)`);
+    ogFixed = true; ogHits.length = 0;
+    const fx = await call('POST', `/api/catalog/sources/${og.id}/crawl`, { mode: 'titles' });
+    const fixed = await until(async () => { const s = (await call('GET', '/api/catalog/sources')).data.sources.find(x => x.id === og.id); return s && !s.job && s.badTitles === 0 && s; }, 30000).catch(() => null);
+    const after = await titles();
+    ok(fx.status === 202 && fixed && after === 'Star Path Ragnarok|Sun Gate' && ogHits.join() === '/og/w/star-path-48213' && fixed.lastCrawlAt === src1.lastCrawlAt,
+      `"Fix wrong titles" reads only those works' pages again (${ogHits.join(', ')}) and they get their real name (${after}); not counted as a crawl of the site`);
+    ok((await call('POST', `/api/catalog/sources/${og.id}/crawl`, { mode: 'titles' })).status === 409, 'nothing left to fix: refused');
+    await call('DELETE', `/api/catalog/sources/${og.id}`);
   }
   // Covers: fingerprints read from JPEG and PNG without any library (the same picture at other sizes and formats
   // is a few bits away; another picture far; a blank one or something unreadable has none)

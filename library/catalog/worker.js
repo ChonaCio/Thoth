@@ -19,7 +19,7 @@ const lister = (src, adapter) => (src.listing === 'sitemap' && src.workPattern &
 // Chapter names the same way the file renamer names files ("Chapter 44 - The End"): dates, views and the
 // number said twice dropped (the name as the site shows it kept in `raw`, the volume in `v`)
 const { chapterTitle } = require('../naming');
-const { preferEnglish } = require('../titles');
+const { preferEnglish, isNotTitle, titleFromUrl, goodTitle } = require('../titles');
 const { chapterDate, fixMisreadNumbers, bulkDates } = require('./chapters');
 function standardChapter(c, src) {
   // MangaDex gives the number apart from the title
@@ -79,6 +79,7 @@ const AUTO_FIELDS = ['type', 'baseUrl', 'listing', 'sitemaps', 'workPattern', 'c
 async function redetect(msg) {
   const src = msg.source;
   if (src.autoDetect !== true) return src; // (sources set up before automatic detection keep their settings)
+  if (msg.mode === 'works') return src; // (some works read again: the settings it has)
   try {
     const d = await require('./detect').detect({ url: src.siteUrl || src.baseUrl, allowLocal: msg.allowLocal });
     const found = { at: new Date().toISOString(), notes: d.notes, found: Object.assign({}, d.found, { patterns: undefined }), blocked: d.blocked, error: d.error || null, settings: d.settings || null };
@@ -116,7 +117,9 @@ async function crawl(msg, send) {
   const readingKey = settingsKey(src);
   const settingsChanged = Boolean(prevState.readingKey && prevState.readingKey !== readingKey);
   if (mode === 'update' && settingsChanged) mode = 'full';
-  const incremental = mode === 'update';
+  // 'works': only these works read again (msg.sids: e.g. the ones whose title was a label), nothing listed or dropped
+  const only = mode === 'works' && Array.isArray(msg.sids) ? msg.sids.filter(sid => works[sid]) : null;
+  const incremental = mode === 'update' || Boolean(only);
   // An interrupted full crawl continues where it was (works already read in that run are skipped)
   const resume = !incremental && prevState.running && prevState.mode === 'full' ? prevState.runStartedAt : null;
   const runStartedAt = resume || new Date().toISOString();
@@ -126,7 +129,8 @@ async function crawl(msg, send) {
   const report = extra => send(Object.assign({ type: 'progress', reqId: msg.reqId }, stats, extra));
   const say = line => send({ type: 'log', reqId: msg.reqId, line }); // (a line in the task's log)
   if (settingsChanged) say('the reading settings changed since the last crawl: every work is read again');
-  say(`listing the works (${src.listing === 'sitemap' ? 'from ' + ((src.sitemaps || []).length || 1) + ' sitemap(s)' : 'from the list pages'}${incremental ? ', recent changes only' : ''})`);
+  if (only) say(`reading ${only.length} work(s) again (not listing the site)`);
+  else say(`listing the works (${src.listing === 'sitemap' ? 'from ' + ((src.sitemaps || []).length || 1) + ' sitemap(s)' : 'from the list pages'}${incremental ? ', recent changes only' : ''})`);
   let lastFlush = Date.now();
   const flush = () => { store.writeWorks(dir, { sourceId: src.id, works }); chapters.flush(); saveDiscovery(); lastFlush = Date.now(); send({ type: 'flushed', reqId: msg.reqId }); };
   // What this crawl read (the Site files tab): every sitemap with what happened to it, and the robots.txt —
@@ -162,9 +166,15 @@ async function crawl(msg, send) {
   const queue = [];
   let listingComplete = false, aborted = null;
   try {
-    // 1. Every work the site lists (or, updating, the recently updated ones)
-    for await (const page of lister(src, adapter)(ctx)) {
+    // 1. Every work the site lists (or, updating, the recently updated ones; or only the works asked for)
+    if (only) { queue.push(...only); stats.listed = only.length; }
+    else for await (const page of lister(src, adapter)(ctx)) {
       for (const stub of page) {
+        // (a list entry whose "title" is a label — "On going", "New" — keeps the title known, or one from its address)
+        if (isNotTitle(stub.title)) {
+          const t = (works[stub.sid] && !isNotTitle(works[stub.sid].title)) ? null : titleFromUrl(stub.url);
+          if (t) stub.title = t; else delete stub.title;
+        }
         const w = works[stub.sid];
         if (!w) { works[stub.sid] = Object.assign({ sid: stub.sid, addedAt: new Date().toISOString() }, stub); stats.added++; }
         else for (const f of FIELDS) if (filled(stub[f])) w[f] = stub[f];
@@ -177,7 +187,7 @@ async function crawl(msg, send) {
       if (src.maxWorks && stats.listed >= src.maxWorks) break;
       if (Date.now() - lastFlush > 30000) flush();
     }
-    listingComplete = !src.maxWorks || stats.listed < src.maxWorks;
+    listingComplete = !only && (!src.maxWorks || stats.listed < src.maxWorks);
     const sc = ctx.sitemapCounts;
     say(`${stats.listed} work(s) listed (${stats.added} new)` + (sc ? `; sitemaps: ${sc.files} read, ${sc.unchanged} unchanged, ${sc.notRead} not downloaded (same date)` + (sc.chapters ? `; ${sc.chapters} chapter addresses in them` : '') : ''));
     // An update also reads ongoing works that are due for a check (a site's sitemap seldom changes when a chapter
@@ -228,6 +238,15 @@ async function crawl(msg, send) {
         // (a reader that gives the whole list — chaptersComplete — takes nothing from the sitemaps)
         if (full.chapters) full.chapters = (full.chaptersComplete ? full.chapters : withSitemapChapters(full.chapters, ctx.sitemapChapters && ctx.sitemapChapters.get(sid))).map(c => standardChapter(c, src));
         delete full.chaptersComplete;
+        // A "title" that is a label the page shows next to it ("On going", "Completed", "New"): another one — the
+        // page's other titles, the one the list gave, one from its address
+        if (isNotTitle(full.title)) {
+          const was = full.title;
+          full.altTitles = (full.altTitles || []).filter(t => !isNotTitle(t));
+          full.title = goodTitle(full.altTitles.concat([w.title], w.altTitles || [], [titleFromUrl(full.url || w.url)]));
+          if (!full.title) delete full.title;
+          say(`"${full.title || sid}": the page's title was "${String(was || '').trim()}" (a label, not a name): ${full.title ? 'took "' + full.title + '"' : 'kept what was known'}`);
+        }
         // The English title when the page gives several (the site's main one kept among the other titles)
         const best = preferEnglish([full.title].concat(full.altTitles || []));
         if (best && best !== full.title) { full.altTitles = [full.title].concat((full.altTitles || []).filter(t => t !== best)); full.title = best; }
@@ -359,7 +378,9 @@ async function crawl(msg, send) {
     }
   }
   Object.assign(state, { running: !finished && !incremental, phase: finished ? 'done' : 'stopped', lastError: aborted ? errText(aborted) : null, stats, total: Object.keys(works).length });
-  if (finished) { state.lastCrawlAt = runStartedAt; state.lastCompleteAt = new Date().toISOString(); state.readingKey = readingKey; }
+  // (reading some works again isn't a crawl of the site: the next update still looks at everything since the last)
+  if (finished && !only) { state.lastCrawlAt = runStartedAt; state.lastCompleteAt = new Date().toISOString(); state.readingKey = readingKey; }
+  if (only) state.mode = prevState.mode || 'full';
   store.writeState(dir, state);
   current = null;
   if (aborted) throw Object.assign(new Error(errText(aborted)), { code: aborted.code || 'error', stats });

@@ -2384,6 +2384,8 @@
         b({ act: 'cat-src-crawl', mode: s.lastCrawlAt ? 'update' : 'full', cls: 'btn--primary', icon: 'sync', label: t(s.lastCrawlAt ? 'cat.update' : (s.interrupted ? 'cat.resume' : 'cat.crawl')), off: busy, why: whileBusy }) +
         b({ act: 'cat-src-crawl', mode: 'full', icon: 'travel_explore', label: t('cat.fullCrawl'), off: busy || !s.lastCrawlAt, why: busy ? whileBusy : t('cat.why.firstIsFull') }) +
         b({ act: 'cat-src-stop', icon: 'stop', label: t('proc.stop'), off: !busy, why: t('cat.why.notCrawling') }) +
+        // (works whose title a crawl read as a label, "On going": only their pages read again)
+        (s.badTitles ? b({ act: 'cat-src-crawl', mode: 'titles', icon: 'edit', label: t('cat.fixTitles', { count: s.badTitles }), title: t('cat.fixTitlesHelp'), off: busy, why: whileBusy }) : '') +
         b({ act: 'cat-clear-catalog', icon: 'restart_alt', label: t('cat.cleanCrawl'), title: t('cat.cleanHelp'), off: busy || !crawled, why: busy ? whileBusy : t('cat.why.nothingCrawled') }) +
       '</div>' +
       '<div class="cat-src__group" role="group" aria-label="' + esc(t('cat.grpSource')) + '">' +
