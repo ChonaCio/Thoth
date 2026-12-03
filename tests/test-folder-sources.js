@@ -159,8 +159,9 @@ const books = async seriesId => (await call('GET', `/api/series/${seriesId}`)).d
   await start();
   // (after the start-up scan and the folder sources read again with it)
   await until(async () => { const l = (await call('GET', '/api/libraries')).data.libraries[0]; return l && !l.scanning; });
-  await wait(300);
-  ok((await call('GET', '/api/metadata/sources')).data.folder[0].id === A.id && (await work('One Piece')).summary === 'Pirates!', 'sources and their data survive a restart');
+  // (applied just after the scan: waited for, as a busy machine can take a moment)
+  const back = await until(async () => (await call('GET', '/api/metadata/sources')).data.folder[0].id === A.id && (await work('One Piece')).summary === 'Pirates!', 10000).catch(() => false);
+  ok(back, 'sources and their data survive a restart');
 
   console.log(`\nALL ${passed} FOLDER SOURCE CHECKS PASSED`);
   srv.kill();

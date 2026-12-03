@@ -269,7 +269,9 @@ order them with the arrows.
   searches the online sites enabled for the work's library in *Manage libraries*, and the checkboxes under the
   search box add or remove any sites — *This library's sources*, *All*, *None* — searching again as you tick them;
   you can pick several sites at once, e.g. AniList *and* Kitsu, which then runs **in the background as a task**
-  (Processes → Tasks) while you keep using the app, and the page updates when it's done; the picks stick for
+  (Processes → Tasks) while you keep using the app, and the page updates when it's done — the sites are asked at
+  the same time, each for at most 45 s (one that doesn't answer is left out this time, and its log says so), and
+  if the work was being looked up already, Identify waits for that and then uses your picks; the picks stick for
   future refreshes, and they're kept even while the work's folder is unavailable: when a scan doesn't find a
   folder, the work's Identify picks, edits, fetched metadata and cover are set aside for up to 180 days and given
   back as soon as a scan finds it again, with nothing looked up again) and

@@ -589,11 +589,16 @@ function missingCandidates(s) {
   const urls = (p.coverCandidates || []).map(c => c.url).concat(p.coverUrl ? [p.coverUrl] : []).filter(Boolean);
   return [...new Set(urls)].filter(u => !candidatePathFor(u));
 }
+// (three at a time: they come from different sites, and one slow image host doesn't hold up the others)
 async function downloadCandidates(s) {
   let n = 0;
-  for (const url of missingCandidates(s)) {
-    try { keepCandidate(url, await fetchImage(url, { timeout: 20000 })); n++; } catch { /* that site didn't send it; tried again later */ }
-  }
+  const todo = missingCandidates(s).slice();
+  await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => {
+    while (todo.length) {
+      const url = todo.shift();
+      try { keepCandidate(url, await fetchImage(url, { timeout: 20000 })); n++; } catch { /* that site didn't send it; tried again later */ }
+    }
+  }));
   return n;
 }
 // Works matched before covers were kept: downloaded in the background, one work at a time (a task)
@@ -650,14 +655,29 @@ function coverPath(s) {
   return s.provider && s.provider.coverFile ? path.join(COVERS_DIR, s.provider.coverFile) : null;
 }
 
-const running = new Set(); // series being refreshed right now
+const running = new Map(); // series being refreshed right now → a promise settled when that refresh ends
+// The longest one site is waited for when a work is looked up (its searches and its entry): a site that doesn't
+// answer by then is left out this time, with an error
+const SITE_LIMIT_MS = Number(process.env.THOTH_META_SITE_LIMIT_MS) || 45000;
 // cur (optional): the queue's progress entry for this work; its `step` says what's happening now
-async function refreshSeries(seriesId, cur) {
+// opts.after: a lookup of this work already running is waited for, then this one runs (Identify: else it would
+// answer with the old result, and that lookup would put the old matches back over the ones just picked);
+// opts.locked: the matches picked by hand to use (set again after waiting)
+async function refreshSeries(seriesId, cur, opts = {}) {
   const step = (name, provider) => { if (cur) { cur.step = name; cur.provider = provider || null; } };
-  const s = db.series[seriesId];
+  let s = db.series[seriesId];
   if (!s) throw Object.assign(new Error('Series not found'), { status: 404, code: 'notFound' });
-  if (running.has(seriesId)) return s.provider || null;
-  running.add(seriesId);
+  while (running.has(seriesId)) {
+    if (!opts.after) return s.provider || null;
+    step('waiting');
+    if (cur && cur.log) cur.log('waiting for a lookup of this work already in progress');
+    await running.get(seriesId).catch(() => {});
+    s = db.series[seriesId];
+    if (!s) throw Object.assign(new Error('Series not found'), { status: 404, code: 'notFound' });
+  }
+  let release;
+  running.set(seriesId, new Promise(r => { release = r; }));
+  if (opts.locked) s.provider = Object.assign({}, s.provider || {}, { locked: opts.locked });
   try {
     const lib = db.libraries[s.libraryId];
     const settings = librarySettings(lib);
@@ -676,26 +696,52 @@ async function refreshSeries(seriesId, cur) {
       if (x && !linked[x.provider]) linked[x.provider] = x.id;
     }
     const merged = {}, sources = {}, matches = [], errors = [], covers = [];
+    // Every enabled site (and every site picked by hand) is asked at the same time — each keeps its own pace — with
+    // a time limit each, so one slow or unreachable site doesn't hold the others up (asked one after another, a few
+    // slow sites kept Identify going for minutes). Their answers are then combined in the library's order.
+    const asked = [];
     for (const { id: pid, enabled } of settings.providers) {
       const provider = BY_ID[pid];
       if (!provider) continue; // a folder source (applied above)
       const lock = locked.find(l => l.provider === pid);
-      const linkId = linked[pid];
       if (!enabled && !lock) continue;
-      // Every enabled site is asked (genres, tags and alternative titles are combined from all of them)
-      if (provider.needsKey && !keys()[provider.needsKey]) continue;
-      step('searching', pid);
+      // (genres, tags and alternative titles are combined from all of them)
+      if (provider.needsKey && !keys()[provider.needsKey]) { if (lock) errors.push(`${provider.name}: needs an API key (Server settings)`); continue; }
+      asked.push({ pid, provider, lock, linkId: linked[pid] });
+    }
+    const waiting = new Set(asked.map(a => a.pid));
+    const stepNow = () => { step('searching', waiting.size ? [...waiting][0] : null); if (cur) cur.waiting = [...waiting]; };
+    stepNow();
+    const t0 = Date.now();
+    // (the requests stop at the limit; a site that still hasn't answered a little after it is left out all the same)
+    const limited = (pid, provider, work) => {
+      let timer;
+      const late = new Promise(r => { timer = setTimeout(() => { waiting.delete(pid); stepNow(); if (cur && cur.log) cur.log(`${provider.name}: no answer in ${Math.round(SITE_LIMIT_MS / 1000)} s: left out this time`); r({ error: `${pid}: no answer in ${Math.round(SITE_LIMIT_MS / 1000)} s` }); }, SITE_LIMIT_MS + 2000); });
+      return Promise.race([work, late]).finally(() => clearTimeout(timer));
+    };
+    const answers = await Promise.all(asked.map(({ pid, provider, lock, linkId }) => limited(pid, provider, withDeadline(SITE_LIMIT_MS, async () => {
+      const said = r => { if (cur && cur.log) cur.log(`${provider.name}: ${r} (${((Date.now() - t0) / 1000).toFixed(1)} s)`); return r; };
       try {
         let id, score = 1, via = null;
         if (lock) id = lock.id;
         else if (linkId) { id = linkId; via = 'link'; }
         else {
           const best = await bestMatch(provider, titles, year);
-          if (!best) continue;
+          if (!best) { said('no match found'); return null; }
           id = best.id; score = best.score; via = best.via;
         }
         const m = await provider.fetch(id, keys());
-        if (!m) continue;
+        said(m ? `read entry ${m.id || id}` : `entry ${id} not found`);
+        return m ? { m, id, score, via } : null;
+      } catch (e) { said('error: ' + e.message); return { error: e.message }; }
+      finally { waiting.delete(pid); stepNow(); }
+    }))));
+    for (let i = 0; i < asked.length; i++) {
+      const { pid, lock } = asked[i], a = answers[i];
+      if (!a) continue;
+      if (a.error) { errors.push(a.error); continue; }
+      const { m, id, score, via } = a;
+      try {
         matches.push({ provider: pid, id: String(m.id || id), title: m.title, url: m.url, score, via, locked: Boolean(lock) });
         for (const f of FIELDS) {
           if (!has(m[f])) continue;
@@ -766,6 +812,7 @@ async function refreshSeries(seriesId, cur) {
     return current.provider;
   } finally {
     running.delete(seriesId);
+    release();
   }
 }
 
@@ -823,15 +870,17 @@ async function identify(seriesId, picks, { background = false } = {}) {
   const list = Object.values(bySite);
   if (!list.length) throw Object.assign(new Error('Nothing picked'), { status: 400, code: 'invalid' });
   s.provider = Object.assign({}, s.provider || {}, { locked: list });
-  if (!background) return refreshSeries(seriesId);
+  if (!background) return refreshSeries(seriesId, null, { after: true, locked: list });
   // Several sites: a task in the background (Processes → Tasks), so the app can be used meanwhile
   const title = store.seriesMeta(s).title;
-  const cur = { seriesId, title, startedAt: new Date().toISOString(), step: 'searching', provider: null };
+  const cur = { seriesId, title, startedAt: new Date().toISOString(), step: 'searching', provider: null, log: null };
   const task = require('../tasks').start({ kind: 'metadata', title: `Identify "${title}" (${list.map(x => (BY_ID[x.provider] || {}).name || x.provider).join(', ')})`,
-    progress: () => ({ phase: cur.step === 'covers' ? 'covers' : 'reading', detail: cur.provider ? (BY_ID[cur.provider] || {}).name || cur.provider : null }) });
+    // (the sites it's still waiting for)
+    progress: () => ({ phase: cur.step === 'covers' ? 'covers' : 'reading', detail: (cur.waiting && cur.waiting.length ? cur.waiting : cur.provider ? [cur.provider] : []).map(p => (BY_ID[p] || {}).name || p).join(', ') || null }) });
   for (const x of list) task.log(`${(BY_ID[x.provider] || {}).name || x.provider}: entry ${x.id}`);
+  cur.log = (...a) => task.log(...a); // (each site as it answers)
   status.current.push(cur);
-  refreshSeries(seriesId, cur).then(p => {
+  refreshSeries(seriesId, cur, { after: true, locked: list }).then(p => {
     const matched = ((p && p.matches) || []).map(m => (BY_ID[m.provider] || {}).name || m.provider);
     for (const e of (p && p.errors) || []) task.log('error:', e);
     task.end(matched.length ? 'done' : 'failed', matched.length ? `matched on ${matched.join(', ')}` + (p.coverFile ? '; cover downloaded' : '') : 'nothing could be read from the sites picked');

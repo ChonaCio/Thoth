@@ -4448,12 +4448,18 @@
       }));
     }, function (e) { st.error = e; });
   }
-  // Follows a background task until it ends (checked every 2 seconds), then done(task)
+  // Follows a background task until it ends (checked every 2 seconds), then done(task). A failed check (the
+  // network, a busy server) is tried again for a while; a task the server no longer knows (restarted) ends it
   function followTask(id, done) {
+    var misses = 0;
     var check = function () {
       api('GET', '/api/tasks/' + encodeURIComponent(id) + '?lines=10').then(function (r) {
+        misses = 0;
         if (r.task.status === 'running') setTimeout(check, 2000); else done(r.task);
-      }, function () { /* gone (server restarted): nothing to follow */ });
+      }, function (e) {
+        if (e && e.status === 404) return done({ status: 'failed' });
+        if (++misses < 30) setTimeout(check, 4000);
+      });
     };
     setTimeout(check, 1500);
   }
