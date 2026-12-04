@@ -603,6 +603,15 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   ok(cat.total === 5 && cat.items.some(it => it.title === 'Blue Moon') && cat.items.find(it => it.title === 'Secret').chapters === 0, `the catalog lists every work found (a work whose page robots.txt forbids is listed, without details) (${cat.total} works: ${cat.items.map(i => i.title).join(', ')})`);
   const blue = cat.items.find(it => it.title === 'Blue Moon' && it.sources[0].sourceId === madara.id);
   ok(blue.inLibrary && blue.inLibrary.title === 'Blue Moon' && cat.items.filter(it => it.inLibrary).length === 2, 'works the library already has are marked (by title, on every source)');
+  {
+    // The library work's page links to the catalog works matched with it (administrators only)
+    const sid = blue.inLibrary.seriesId;
+    const inCat = await call('GET', `/api/catalog/in-library?series=${sid}`);
+    const keys = cat.items.filter(it => it.inLibrary && it.inLibrary.seriesId === sid).map(it => it.key).sort().join();
+    ok(inCat.status === 200 && inCat.data.works.length >= 1 && inCat.data.works.map(w => w.key).sort().join() === keys && inCat.data.works.every(w => w.title === 'Blue Moon' && w.sources.length && w.by) &&
+      (await call('GET', `/api/catalog/in-library?series=${sid}`, null, bob)).status === 403 && (await call('GET', '/api/catalog/in-library?series=nope')).status === 404,
+      `a library work lists the catalog works matched with it, for its page's links (${inCat.data.works.map(w => w.title + ' · ' + w.sources.join('+') + ' · by ' + w.by).join('; ')}); not for other users`);
+  }
   ok(blue.genres.join('|') === 'Fantasy|Sci-Fi' && blue.chapters === 4 && blue.lastChapter === '4', 'metadata read (genres with one name each, chapters, last chapter)');
   ok((await call('GET', '/api/catalog?inLibrary=no')).data.items.every(it => !it.inLibrary) && (await call('GET', `/api/catalog?source=${custom.id}`)).data.total === 2 && (await call('GET', '/api/catalog?q=luna')).data.items[0].title === 'Blue Moon',
     'filters: not in library, by source, search (alternative titles too)');

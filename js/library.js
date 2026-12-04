@@ -817,9 +817,15 @@
     var m = /^https?:\/\/(?:www\.)?([^/?#:]+)/i.exec(url || '');
     return m ? m[1] : url;
   }
-  function metadataBlock(s) {
+  // cat (administrators): the external catalog's works matched with this one → a link to each one's page
+  function metadataBlock(s, cat) {
     var md = s.metadata, loc = s.localSources || [], urls = s.links || [];
     if (!md && !loc.length && !urls.length && !isAdmin()) return '';
+    var catLines = (cat || []).map(function (c) {
+      var note = t('cat.inCatalogNote', { sites: c.sources.join(', '), count: c.chapters }) + (c.by === 'title' ? ' · ' + t('cat.inCatalogByTitle') : '');
+      return '<li>' + icon('travel_explore') + ' <a href="#catalog/work?key=' + encodeURIComponent(c.key) + '">' + esc(t('cat.inCatalog', { title: c.title })) + '</a>' +
+        ' <span class="muted">· ' + esc(note) + '</span></li>';
+    });
     // One line per source: the folder sources (JSON files), then every link of the work (its pages on the
     // metadata sites it was matched to, links from its JSON files, links added by hand)
     var lines = loc.map(function (l) {
@@ -828,7 +834,7 @@
       // Only the source's name (a known site, else the page's host), opening the address
       return '<li>' + icon('open_in_new') + ' <a href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(l.url) + '">' +
         esc(l.site ? providerName(l.site) : linkHost(l.url)) + '</a></li>';
-    }));
+    }), catLines);
     var links = lines.length ? '<ul class="meta-links">' + lines.join('') + '</ul>' : '';
     var localLine = loc.length && isAdmin() && s.localCover ? '<p class="muted small">' + esc(t('msrc.withCover')) + '</p>' : '';
     var locked = md && md.locked ? [].concat(md.locked) : [];
@@ -909,7 +915,7 @@
                 (s.hidden ? '' : '<button class="btn btn--text btn--danger" data-lib="series-delete" data-id="' + s.id + '">' + icon('delete') + esc(t('del.button')) + '</button>') : '') +
             '</div>' +
             (w.summary ? '<p class="detail__summary">' + esc(w.summary) + '</p>' : '') +
-            metadataBlock(w) +
+            metadataBlock(w, d.catalog) +
             (d.collections.length ? '<div class="detail__in"><span class="muted small">' + esc(t('series.inCollections')) + '</span>' +
               chips(d.collections.map(function (c) { return '<a href="#collection/' + c.id + '">' + esc(c.name) + '</a>'; }), 'chip--link') + '</div>' : '') +
             (isAdmin() && s.path != null ? '<p class="muted small detail__path">' + icon('folder_open') + esc(s.path || '/') + '</p>' : '') +
@@ -921,7 +927,17 @@
       var id = route.param;
       load(route.hash, function () {
         return api('GET', '/api/series/' + id).then(function (r) { cache.series[id] = r; }, function (e) { cache.series[id] = { error: e }; throw e; });
-      }, function () { return cache.series[id]; });
+      }, function () { return cache.series[id]; }).then(function () {
+        // The external catalog's works matched with this one (administrators: the catalog is theirs), asked after
+        // the page shows so a large catalog never holds it up
+        var d = cache.series[id];
+        if (!isAdmin() || !d || d.error) return;
+        api('GET', '/api/catalog/in-library?series=' + encodeURIComponent(id)).then(function (r) {
+          if (cache.series[id] !== d) return;
+          d.catalog = r.works || [];
+          if (d.catalog.length) A().rerenderIf(route.hash);
+        }, function () { /* no catalog: nothing to link */ });
+      });
     }
   };
 

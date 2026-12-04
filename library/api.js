@@ -526,7 +526,7 @@ function cacheInfo() { const i = worksCache.info(); return Object.assign({ pid: 
  * Catalog works cache (cache/catworks.js) while the catalog's data version is the same: the crawled files on disk,
  * merges and settings, the library (catalog.dataVersion). Administrators only, like the routes themselves. */
 // (the Merge tab's lists too: suggestions, saved merges and corrections depend only on the same data)
-const CATALOG_ROUTES = /^\/api\/catalog(\/facets|\/work|\/merge-suggestions|\/merged|\/corrections)?$/;
+const CATALOG_ROUTES = /^\/api\/catalog(\/facets|\/work|\/in-library|\/merge-suggestions|\/merged|\/corrections)?$/;
 // (its fingerprint: the library's and each source's crawled file — the durable part of catalog.dataVersion)
 const catalogSig = () => dataSig() + '|' + String(catalog.dataVersion()).split(':').slice(1).join(':');
 const catalogCache = cacheService('catworks', { label: 'Catalog works', idleMs: 30 * 60 * 1000,
@@ -887,6 +887,15 @@ async function handle(ctx) {
     }
     if (p === '/api/catalog/facets' && method === 'GET') return send(200, catalog.facets());
     if (p === '/api/catalog/work' && method === 'GET') return send(200, { work: catalog.detail(String(q.get('key') || '')) });
+    // GET /api/catalog/in-library?series=<id>: the catalog works matched with a library work (its page links to
+    // them): the work's own and its versions'
+    if (p === '/api/catalog/in-library' && method === 'GET') {
+      const s = db.series[String(q.get('series') || '')];
+      if (!s) throw httpError(404, 'notFound');
+      const owner = store.workOwnerId(s);
+      const ids = [s.id, owner].concat(Object.values(db.series).filter(x => x.id !== s.id && store.workOwnerId(x) === owner).map(x => x.id));
+      return send(200, { works: catalog.worksForSeries([...new Set(ids)]) });
+    }
     if (p === '/api/catalog/cover' && method === 'GET') {
       const img = await catalog.cover(String(q.get('key') || ''));
       await sendImage(req, res, img.buf, img.type, img.etag);

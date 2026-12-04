@@ -759,6 +759,26 @@ function libraryMatch(w) {
   return null;
 }
 
+// The other way round: the catalog works matched with these library works (a library work's page links to them).
+// ids: the work and its versions' series ids. → [{ key, title, by, sources, chapters }]
+let bySeriesMemo = { items: null, map: null };
+function worksForSeries(ids) {
+  const items = catalogItems();
+  if (bySeriesMemo.items !== items) {
+    const map = new Map();
+    for (const it of items) if (it.inLibrary) { if (!map.has(it.inLibrary.seriesId)) map.set(it.inLibrary.seriesId, []); map.get(it.inLibrary.seriesId).push(it); }
+    bySeriesMemo = { items, map };
+  }
+  const seen = new Set(), out = [];
+  for (const id of ids) for (const it of bySeriesMemo.map.get(id) || []) {
+    if (seen.has(it.key)) continue;
+    seen.add(it.key);
+    out.push({ key: it.key, title: it.title, by: it.inLibrary.by, sources: [...new Set(it.sources.map(x => x.name))], chapters: it.chapters });
+  }
+  // (matched by a site's address first: surer than by title)
+  return out.sort((a, b) => (a.by === 'link' ? 0 : 1) - (b.by === 'link' ? 0 : 1)).slice(0, 10);
+}
+
 // Works as shown: merged groups count once (the primary's metadata, every source's chapters)
 let itemsMemo = { ver: null, items: null };
 // A version's key: 'base', 'colored', 'raw+uncensored'…; its rank (Regular first, then as the library orders them)
@@ -1683,4 +1703,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, pumpCrawls };
+  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, worksForSeries, pumpCrawls };

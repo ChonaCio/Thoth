@@ -552,7 +552,10 @@ sites added as **sources**, with its metadata and chapter list.
 - **Catalog tab:** search (titles, alternative titles, authors), filter by source, genre and *in my library / not
   in my library*, sort by title, recently updated or chapters. Works the library already has are marked (matched
   by the site's link, e.g. the same MangaDex entry, else by title). A work's page shows each source's chapter
-  list (with links to the site) and, for a work you have, **the chapters your library doesn't have**.
+  list (with links to the site) and, for a work you have, **the chapters your library doesn't have**. The other way
+  round, a library work's page (for administrators) lists the catalog works matched with it under *Metadata from*,
+  each linking to its catalog page (with its sites and chapter count; "matched by title" when it wasn't matched by a
+  site's link).
 - **Merge tab (administrators):** the same work found on several sites (or twice on one) can become one catalog
   entry: the main one's title, cover and summary, every site's chapters. **Certain matches are merged without
   asking**, after every crawl: the same MangaDex entry, or the same title *and* an author or another title in
