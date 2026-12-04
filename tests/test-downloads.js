@@ -18,10 +18,12 @@ fs.writeFileSync(path.join(MEDIA, 'Moon Walk', 'Chapter 1.cbz'), makeZip([['p.pn
 /* ---------------- the fake sites ---------------- */
 const SITE_PORT = 3994, SITE = `http://127.0.0.1:${SITE_PORT}`;
 const hits = [];
+let outage = false;
 // Site A: Moon Walk 1–4 (2: an error page instead of page 2; 3 and 4: premium), Star Road 1 (narrow pages)
 // Site B: Moon Walk 1–3, Star Road 1 (wide pages); its images on another "host" path that wants the browser's referer
 const WORKS = {
-  a: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3, 4], premium: [3, 4] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] } },
+  a: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3, 4], premium: [3, 4] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] },
+    'sky-ship': { title: 'Sky Ship', chapters: [1, 2], premium: [] } }, // (its images fail while `outage` is on)
   b: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3], premium: [] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] } }
 };
 const site = http.createServer((req, res) => {
@@ -43,6 +45,7 @@ const site = http.createServer((req, res) => {
   }
   if ((m = /^\/a\/img\/([\w-]+)\/(\d+)\/(\d)\.png$/.exec(u.pathname))) {
     if (m[1] === 'moon-walk' && m[2] === '2' && m[3] === '2') return send(200, '<html>Image not found</html>'); // (served as HTML)
+    if (m[1] === 'sky-ship' && outage) return send(404, 'gone for now'); // (a 5xx would be waited out at length)
     return send(200, png(120, 170, [200, 20 * Number(m[3]), 20], Number(m[2]) * 10 + Number(m[3])), 'image/png');
   }
   if ((m = /^\/cdn\/([\w-]+)\/(\d+)\/(\d)\.png$/.exec(u.pathname))) {
@@ -179,7 +182,8 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   await call('POST', `/api/downloads/jobs/${job.id}/run`, {});
   const done2 = await until(async () => { const j = (await call('GET', `/api/downloads/jobs/${job.id}`)).data.job; return !j.run && j.lastRunAt !== done1.lastRunAt && j; });
   ok(/nothing new/.test(done2.lastStatus) && !hits.some(h => /\/(img|cdn)\//.test(h)), `a second run: nothing new to download, no image requested (${done2.lastStatus})`);
-  ok((await call('POST', `/api/downloads/jobs/${job.id}/retry`, { key: moon[0].key })).data.retried === 1, 'retry: the locked chapter is tried again on the next run');
+  ok((await call('POST', `/api/downloads/jobs/${job.id}/retry`, { key: moon[0].key })).data.retried === 0 && (await call('POST', `/api/downloads/jobs/${job.id}/retry`, { key: moon[0].key, locked: true })).data.retried === 1,
+    'retry: only failed chapters unless locked ones are asked for too; the locked chapter is tried again on the next run');
 
   // ---- best quality ----
   const star = (await call('GET', '/api/catalog?q=star%20road')).data.items;
@@ -207,10 +211,38 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   const marked = (await call('GET', '/api/catalog?q=star%20road')).data.items[0];
   ok(marked.inJobs && marked.inJobs.map(j => j.name).sort().join() === 'Best,Other', `catalog works carry the jobs they are in (${marked.inJobs && marked.inJobs.map(j => j.name).join(', ')})`);
   const both = (await call('GET', `/api/catalog?sources=${A.id},${B.id}&limit=50`)).data, onlyB = (await call('GET', `/api/catalog?sources=${B.id}&limit=50`)).data;
-  ok(both.total === 2 && onlyB.total === 2 && onlyB.items.every(it => it.sources.some(s => s.sourceId === B.id)), 'the works of several sites at once (sources=a,b)');
+  ok(both.total === 3 && onlyB.total === 2 && onlyB.items.every(it => it.sources.some(s => s.sourceId === B.id)), 'the works of several sites at once (sources=a,b)');
   // (planning happens in the run's own process: its phase is reported)
   const prog = JSON.parse(fs.readFileSync(path.join(DATA, 'downloads', other.id, 'progress.json'), 'utf8'));
   ok(prog.phase === 'downloading' && prog.total === 0 && prog.status === 'done', 'the run worked out what to download in its own process (nothing, here)');
+
+  // ---- failed chapters retried: one chapter, then the job's others, each in a run of just them, started at once ----
+  {
+    const skyKey = (await call('GET', '/api/catalog?q=sky%20ship')).data.items[0].key;
+    outage = true;
+    const fj = (await call('POST', '/api/downloads/jobs', { name: 'Flaky', libraryId: L, sourceOrder: [A.id], works: [skyKey], schedule: { type: 'manual' } })).data.job;
+    await call('POST', `/api/downloads/jobs/${fj.id}/run`, {});
+    const f1 = await finished(fj.id);
+    const chs = async () => (await call('GET', `/api/downloads/jobs/${fj.id}/work?key=${encodeURIComponent(skyKey)}`)).data.work.versions[0].chapters;
+    let list = await chs();
+    ok(f1.counts.failed === 2 && list.every(c => c.status === 'failed' && c.key), `the site is down: both chapters failed (${JSON.stringify(f1.counts)})`);
+    // (a failed chapter normally waits a day before it's tried again: a run now leaves it)
+    outage = false; hits.length = 0;
+    const one = list.find(c => String(c.n) === '1');
+    const r1 = (await call('POST', `/api/downloads/jobs/${fj.id}/retry`, { chapter: one.key, run: true })).data;
+    const f2 = await until(async () => { const j = (await call('GET', `/api/downloads/jobs/${fj.id}`)).data.job; return !j.run && j.lastRunAt !== f1.lastRunAt && j; }, 90000);
+    list = await chs();
+    ok(r1.retried === 1 && (r1.run === 'running' || r1.run === 'queued') && list.find(c => String(c.n) === '1').status === 'done' && list.find(c => String(c.n) === '2').status === 'failed' &&
+      hits.some(h => /sky-ship\/1\//.test(h)) && !hits.some(h => /sky-ship\/2/.test(h)),
+      `one failed chapter retried: a run of just it starts at once; the other stays failed, not asked for (${list.map(c => c.n + ':' + c.status).join(', ')})`);
+    const r2 = (await call('POST', `/api/downloads/jobs/${fj.id}/retry`, { run: true })).data;
+    const f3 = await until(async () => { const j = (await call('GET', `/api/downloads/jobs/${fj.id}`)).data.job; return !j.run && j.lastRunAt !== f2.lastRunAt && j; }, 90000);
+    const rt = ((await call('GET', '/api/tasks')).data.recent || []).find(x => x.kind === 'download' && /Retry of 1 failed chapter\(s\): "Flaky"/.test(x.title));
+    ok(r2.retried === 1 && f3.counts.failed === 0 && f3.counts.done === 2 && fs.readdirSync(path.join(MEDIA, 'Sky Ship')).length === 2 && rt,
+      `the job's failed chapters retried: both downloaded now (${JSON.stringify(f3.counts)}); the run is a task of its own ("${rt && rt.title}")`);
+    ok((await call('POST', `/api/downloads/jobs/${fj.id}/retry`, { run: true })).data.retried === 0, 'nothing failed: nothing retried, no run started');
+    await call('DELETE', `/api/downloads/jobs/${fj.id}`);
+  }
 
   // ---- editing, removing ----
   const ed = (await call('PATCH', `/api/downloads/jobs/${job.id}`, { name: 'Moon (edited)', versions: ['base', 'colored'], minChapter: 2 })).data.job;

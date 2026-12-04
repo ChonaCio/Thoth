@@ -929,7 +929,12 @@ a work's page in the catalog (its **Download** box: add it to a job, or start a 
   placeholder, or a chapter whose pages are all the same image, makes the job take that chapter from the next
   site. Failed chapters are tried again once a day; *Full pass* tries them all and downloads again the files that
   are gone from the library. Each work's **Chapters** view shows every chapter's state (downloaded — from which
-  site, pages, size, width; to download; waiting; failed and why) with *Try again*.
+  site, pages, size, width; to download; waiting; failed and why).
+- **Retry failed chapters:** *Retry failed (N)* on a job's card (all its failed chapters), on a work's **Chapters**
+  view (that work's), or the retry button on one failed chapter starts a download of just those chapters at once,
+  without waiting for the next run or the once-a-day retry (the job's per-run limit and its other waiting chapters
+  don't hold it up). It shows in Processes → Tasks as "Retry of N failed chapter(s)". Not while the job is
+  downloading.
 - Pages are found on the chapter page (the usual reader areas, lazy-loaded images, image lists in the page's
   scripts; a source can name its own with the `pageImages` selector) or, for MangaDex, its API.
 - Chapters whose files are already in the work's folder (downloaded by another job, copied in by hand, not scanned

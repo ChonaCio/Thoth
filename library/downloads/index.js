@@ -320,7 +320,8 @@ const statusOf = c => (c.state && c.state.status === 'done') || c.inLibrary ? 'd
 // What a run downloads: per work in the job's order, the chapters not downloaded yet (new ones; locked ones, which
 // may be free now; failed ones once a day, or all on a full pass; on a full pass also downloaded ones whose file is
 // gone), up to maxPerRun
-function plan(job, { full = false } = {}) {
+// only (a Set of chapter keys: Retry failed chapters): just those, whatever the run's limit
+function plan(job, { full = false, only = null } = {}) {
   const state = readState(job.id);
   const chapters = [];
   const now = Date.now();
@@ -331,6 +332,7 @@ function plan(job, { full = false } = {}) {
       try { vc = versionChapters(job, w, v, state); } catch { continue; }
       for (const c of vc.chapters) {
         if (c.inLibrary || !c.links.length) continue;
+        if (only && !only.has(c.key)) continue;
         if (c.covered) continue; // (split chapters: the whole one, or its parts, is downloaded instead)
         const st = c.state;
         if (st && st.status === 'done' && !(full && st.file && !fs.existsSync(st.file))) continue;
@@ -340,7 +342,7 @@ function plan(job, { full = false } = {}) {
         chapters.push({ key: c.key, workKey: w.key, workTitle: w.title, edition: v.edition, n: c.n != null ? numText(c.n) || c.n : null, t: chapterName(c), l: (c.links.find(l => l.l) || {}).l || null,
           file: c.file, links: c.links.map(l => ({ sourceId: l.sourceId, u: l.u, pr: Boolean(l.pr) })),
           meta: { series: path.basename(vc.target.folder), authors: (m.authors || []).slice(0, 8), genres: (m.genres || []).slice(0, 20), summary: String(m.summary || '').slice(0, 4000) } });
-        if (job.maxPerRun && chapters.length >= job.maxPerRun) return chapters;
+        if (job.maxPerRun && !only && chapters.length >= job.maxPerRun) return chapters;
       }
     }
   }
@@ -363,12 +365,13 @@ function liveRun(id) {
   try { fs.writeFileSync(path.join(jobDir(id), 'progress.json'), JSON.stringify(p)); } catch { /* gone */ }
   return null;
 }
-function run(id, { full = false, reason = 'manual' } = {}) {
+// only: just these chapter keys (Retry failed chapters); a run of everything already waiting takes them anyway
+function run(id, { full = false, reason = 'manual', only = null } = {}) {
   const j = mustJob(id);
   if (liveRun(id)) return { status: 'running' };
   const q = queue.find(x => x.jobId === id);
-  if (q) { q.full = q.full || full; return { status: 'queued' }; }
-  queue.push({ jobId: j.id, full: Boolean(full), reason });
+  if (q) { q.full = q.full || full; q.only = q.only && only ? [...new Set(q.only.concat(only))] : null; return { status: 'queued' }; }
+  queue.push({ jobId: j.id, full: Boolean(full), reason, only: only && !full ? only.slice() : null });
   pump();
   return { status: liveRun(id) ? 'running' : 'queued' };
 }
@@ -379,7 +382,7 @@ function stop(id) {
   fs.writeFileSync(path.join(jobDir(id), 'stop'), new Date().toISOString());
   return true;
 }
-const runTitle = (j, full) => `${full ? 'Full download pass' : 'Download'}: "${j.name}"`;
+const runTitle = (j, full, only) => `${full ? 'Full download pass' : only ? `Retry of ${only.length} failed chapter(s)` : 'Download'}: "${j.name}"`;
 function startRun(q) {
   const j = db.downloadJobs[q.jobId];
   if (!j) return;
@@ -393,34 +396,34 @@ function startRun(q) {
   const runId = 'd' + Date.now().toString(36);
   const startedAt = new Date();
   const logFile = tasks.logPathFor('download', runId, startedAt);
-  try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.writeFileSync(logFile, `# ${runTitle(j, q.full)}\n`); } catch { /* best effort */ }
+  try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.writeFileSync(logFile, `# ${runTitle(j, q.full, q.only)}\n`); } catch { /* best effort */ }
   const sources = {};
   for (const sid of j.sourceOrder) {
     const s = db.catalogSources[sid];
     if (s) sources[sid] = { id: sid, name: s.name, type: s.type, baseUrl: s.baseUrl, gapMs: s.gapMs, concurrency: s.concurrency, access: s.access || null, selectors: s.selectors ? { pageImages: s.selectors.pageImages || null } : null };
   }
   fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ runId, jobId: j.id, jobName: j.name, full: q.full, reason: q.reason, logFile, allowLocal: ALLOW_LOCAL,
-    mode: j.mode, concurrency: j.concurrency, sources, plan: true, job: j }));
+    mode: j.mode, concurrency: j.concurrency, sources, plan: true, only: q.only || null, job: j }));
   fs.rmSync(path.join(dir, 'stop'), { force: true });
   fs.writeFileSync(path.join(dir, 'progress.json'), JSON.stringify({ runId, jobId: j.id, status: 'starting', full: q.full, startedAt: startedAt.toISOString(), total: 0, done: 0, phase: 'planning' }));
   const out = fs.openSync(path.join(dir, 'run.log'), 'a');
   const child = spawn(process.execPath, [path.join(__dirname, 'runner.js'), dir], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: Object.assign({}, process.env, { THOTH_DB_READONLY: '1' }) });
   fs.closeSync(out);
   child.unref();
-  runTask(j.id, runId, q.full, logFile, startedAt);
+  runTask(j.id, runId, q.full, logFile, startedAt, q.only);
   console.log(`[downloads] "${j.name}": run started as its own process (pid ${child.pid}): it works out what to download, then downloads it`);
 }
 // In the run's process (runner.js): the chapters to download for this job (its settings as sent), from the library
 // and the catalog as they are on disk
-function planFor(job, { full = false } = {}) {
+function planFor(job, { full = false, only = null } = {}) {
   if (!job || !Array.isArray(job.works)) throw new Error('No job settings');
   db.downloadJobs[job.id] = job; // (as the server sent it: the process doesn't save anything)
-  return plan(job, { full });
+  return plan(job, { full, only: Array.isArray(only) ? new Set(only) : null });
 }
-function runTask(jobId, runId, full, logFile, startedAt) {
+function runTask(jobId, runId, full, logFile, startedAt, only) {
   if (tasks.find(runId)) return;
   const j = db.downloadJobs[jobId] || { name: jobId };
-  tasks.start({ kind: 'download', id: runId, title: runTitle(j, full), logFile, startedAt, cancel: () => stop(jobId),
+  tasks.start({ kind: 'download', id: runId, title: runTitle(j, full, only), logFile, startedAt, cancel: () => stop(jobId),
     progress: () => {
       const p = readProgress(jobId) || {};
       const started = Date.parse(p.startedAt || 0) || Date.now();
@@ -543,7 +546,7 @@ function workChapters(id, key) {
     versions: versionsOf(j, w.item).map(v => {
       const vc = versionChapters(j, w, v, state);
       return { edition: v.edition, folder: path.relative(db.libraries[j.libraryId].root, vc.target.folder), chapters: vc.chapters.map(c => ({
-        n: c.n, t: c.t, d: c.d, status: statusOf(c), inLibrary: c.inLibrary, file: path.basename(c.file), covered: c.covered || null,
+        key: c.key, n: c.n, t: c.t, d: c.d, status: statusOf(c), inLibrary: c.inLibrary, file: path.basename(c.file), covered: c.covered || null,
         source: c.state && c.state.sourceName || null, pages: c.state && c.state.pages || null, bytes: c.state && c.state.bytes || null, width: c.state && c.state.width || null,
         error: c.state && c.state.status !== 'done' ? c.state.error || null : null, at: c.state ? c.state.at || null : null,
         links: c.links.map(l => ({ source: names(l.sourceId), u: l.u, pr: Boolean(l.pr) }))
@@ -551,16 +554,26 @@ function workChapters(id, key) {
     })
   };
 }
-// Failed and locked chapters (of one work, or all) tried again on the next run
-function retry(id, key = null) {
+// Failed chapters tried again: the whole job's, one work's (key) or one chapter (chapter: its key); locked ones too
+// with locked. They're no longer waiting for their once-a-day retry; with now, a run of just them starts at once
+// (else the next run takes them)
+function retry(id, { key = null, chapter = null, locked = false, now = false } = {}) {
   const j = mustJob(id);
   if (liveRun(id)) throw err(409, 'running', 'The job is downloading now: try again when it ends');
   const state = readState(j.id);
-  let n = 0;
-  for (const [k, s] of Object.entries(state.chapters)) if (s.status !== 'done' && (!key || k.startsWith(key + '|'))) { delete state.chapters[k]; n++; }
-  fs.mkdirSync(jobDir(j.id), { recursive: true });
-  fs.writeFileSync(path.join(jobDir(j.id), 'state.json'), JSON.stringify(state));
-  return { retried: n };
+  const keys = [];
+  for (const [k, s] of Object.entries(state.chapters)) {
+    if (!(s.status === 'failed' || (locked && s.status === 'locked'))) continue;
+    if (chapter ? k !== chapter : key && !k.startsWith(key + '|')) continue;
+    delete state.chapters[k]; keys.push(k);
+  }
+  if (keys.length) {
+    fs.mkdirSync(jobDir(j.id), { recursive: true });
+    fs.writeFileSync(path.join(jobDir(j.id), 'state.json'), JSON.stringify(state));
+  }
+  const out = { retried: keys.length };
+  if (now && keys.length) out.run = run(id, { reason: 'retry', only: keys }).status;
+  return out;
 }
 // Files renamed by a file job (old path → new path): the jobs' records of downloaded chapters follow, so a full pass
 // doesn't take them for gone (a job downloading now keeps its records: its chapters are found by number anyway)

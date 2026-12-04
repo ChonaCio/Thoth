@@ -186,8 +186,8 @@ function main() {
   //    read from disk, read-only
   if (run.plan) {
     const t0 = Date.now();
-    log(`working out what to download for "${run.jobName}"${run.full ? ' (full pass)' : ''}…`);
-    try { run.chapters = require('./index').planFor(run.job, { full: Boolean(run.full) }); }
+    log(`working out what to download for "${run.jobName}"${run.full ? ' (full pass)' : run.only ? ` (retrying ${run.only.length} failed chapter(s))` : ''}…`);
+    try { run.chapters = require('./index').planFor(run.job, { full: Boolean(run.full), only: run.only || null }); }
     catch (e) { run.chapters = []; prog.error = 'planning: ' + e.message; log('could not work out what to download:', bugOf(e)); }
     prog.total = run.chapters.length; prog.phase = 'downloading';
     log(run.chapters.length ? `${run.chapters.length} chapter(s) to download (worked out in ${Math.round((Date.now() - t0) / 100) / 10} s)` : 'nothing new to download');

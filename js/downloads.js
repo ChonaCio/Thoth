@@ -84,6 +84,7 @@
           b({ act: 'run', cls: 'btn--primary', icon: 'play', label: t('dl.runNow'), title: t('dl.runNowHelp'), off: busy, why: t('dl.why.running') }) +
           b({ act: 'run-full', icon: 'sync', label: t('dl.fullPass'), title: t('dl.fullPassHelp'), off: busy, why: t('dl.why.running') }) +
           b({ act: 'stop', icon: 'stop', label: t('proc.stop'), off: !busy, why: t('dl.why.notRunning') }) +
+          (c.failed ? b({ act: 'retry-job', icon: 'restart_alt', label: t('dl.retryFailed', { count: c.failed }), title: t('dl.retryFailedHelp'), off: busy, why: t('dl.why.running') }) : '') +
         '</div>' +
         '<div class="cat-src__group" role="group" aria-label="' + esc(t('dl.grpJob')) + '">' +
           '<a class="btn btn--text btn--small" href="#downloads/job?id=' + encodeURIComponent(j.id) + '">' + icon('edit') + esc(t('cat.edit')) + '</a>' +
@@ -362,13 +363,13 @@
     var all = [];
     d.versions.forEach(function (v) { all = all.concat(v.chapters); });
     var count = function (s) { return all.filter(function (c) { return c.status === s; }).length; };
-    var stuck = count('failed') + count('locked');
+    var failed = count('failed');
     return back + '<h1 class="page-title">' + esc(d.title) + '</h1>' +
       '<p class="page-lead">' + esc(t('dl.workLead')) + '</p>' +
       '<div class="toolbar"><div class="toolbar__group dl-counts">' + ['done', 'pending', 'locked', 'failed'].concat(count('covered') ? ['covered'] : []).map(function (s) {
         return '<span class="dl-stat dl-stat--' + s + '">' + icon(STATUS_ICON[s]) + esc(t('dl.status.' + s)) + ' ' + count(s) + '</span>';
       }).join('') + '</div>' +
-      (stuck ? '<button type="button" class="btn btn--outline btn--small" data-dl="retry" data-key="' + esc(d.key) + '" data-job="' + esc(w.job) + '">' + icon('restart_alt') + esc(t('dl.retry')) + '</button>' : '') + '</div>' +
+      (failed ? '<button type="button" class="btn btn--outline btn--small" data-dl="retry" data-key="' + esc(d.key) + '" data-job="' + esc(w.job) + '" title="' + esc(t('dl.retryFailedHelp')) + '">' + icon('restart_alt') + esc(t('dl.retryFailed', { count: failed })) + '</button>' : '') + '</div>' +
       (d.blacklisted ? '<div class="banner banner--info">' + esc(t('dl.workBlacklisted', { term: d.blacklisted })) + '</div>' : '') +
       (d.versions.length ? d.versions.map(function (v) {
         return '<section class="card card--wide dl-version"><h2 class="card__title">' + esc(t('edition.' + (v.edition.indexOf('+') === -1 ? v.edition : 'base'))) + (v.edition.indexOf('+') !== -1 ? ' (' + esc(v.edition) + ')' : '') +
@@ -380,7 +381,8 @@
             return '<li class="dl-ch dl-ch--' + c.status + '"><span class="dl-ch__st" title="' + esc(t('dl.status.' + c.status)) + '">' + icon(STATUS_ICON[c.status] || 'help') + '</span>' +
               '<span class="dl-ch__n">' + esc(c.n != null ? c.n : '—') + '</span>' +
               '<span class="dl-ch__body"><span>' + esc(c.t || '') + '</span><span class="muted small">' + esc(detail) + (c.at && c.status !== 'done' ? ' · ' + esc(when(c.at)) : '') + '</span></span>' +
-              '<span class="dl-ch__links">' + c.links.map(function (l) { return '<a class="chip chip--link' + (l.pr ? ' is-premium' : '') + '" href="' + esc(l.u) + '" target="_blank" rel="noopener noreferrer">' + esc(l.source) + (l.pr ? icon('lock') : '') + '</a>'; }).join('') + '</span></li>';
+              '<span class="dl-ch__links">' + c.links.map(function (l) { return '<a class="chip chip--link' + (l.pr ? ' is-premium' : '') + '" href="' + esc(l.u) + '" target="_blank" rel="noopener noreferrer">' + esc(l.source) + (l.pr ? icon('lock') : '') + '</a>'; }).join('') +
+                (c.status === 'failed' && c.key ? '<button type="button" class="icon-btn icon-btn--sm" data-dl="retry-ch" data-ch="' + esc(c.key) + '" data-job="' + esc(w.job) + '" title="' + esc(t('dl.retryChapter')) + '" aria-label="' + esc(t('dl.retryChapter')) + '">' + icon('restart_alt') + '</button>' : '') + '</span></li>';
           }).join('') + '</ul>' : '<p class="muted">' + esc(t('dl.noChaptersMatch')) + '</p>') + '</section>';
       }).join('') : '<p class="muted">' + esc(t('dl.noVersionsMatch')) + '</p>');
   }
@@ -457,7 +459,16 @@
       if (act === 'src-up' || act === 'src-down') { moveLi(b.closest('li'), act === 'src-up'); b.focus(); return; }
       if (act === 'restore') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(st.ed.id) + '/restore-excluded', {}).then(function () { A().toast(t('dl.restored')); st.ed = null; openEditor(A().parseRoute()); }, fail);
       if (act === 'save-run') return save(true);
-      if (act === 'retry') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(b.dataset.job) + '/retry', { key: b.dataset.key }).then(function (r) { A().toast(t('dl.retried', { count: r.retried })); openWork(A().parseRoute()); }, fail);
+      // Failed chapters downloaded again now (a run of just them): the job's, a work's or one chapter
+      if (act === 'retry' || act === 'retry-ch' || act === 'retry-job') {
+        b.disabled = true;
+        var body = act === 'retry' ? { key: b.dataset.key } : act === 'retry-ch' ? { chapter: b.dataset.ch } : {};
+        body.run = true;
+        return api('POST', '/api/downloads/jobs/' + encodeURIComponent(b.dataset.job || id) + '/retry', body).then(function (r) {
+          A().toast(t(r.run ? 'dl.retrying' : 'dl.retryLater', { count: r.retried }));
+          if (act === 'retry-job') loadList(); else openWork(A().parseRoute());
+        }, function (err) { b.disabled = false; fail(err); });
+      }
       if (act === 'box-add') {
         var sel = $('#dl-box-job'), key = b.dataset.key;
         if (!sel) return;
