@@ -524,6 +524,9 @@ a.chip--filter:hover { background: var(--hover); color: var(--text); }
 .meta-links { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .meta-links li { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
 .meta-links li > span { min-width: 0; overflow-wrap: anywhere; }
+/* (a catalog work's line: its text takes the room, its button stays whole at the end) */
+.meta-links li > span:not(.icon) { flex: 1 1 auto; }
+.meta-links li > .btn { flex: none; margin-left: auto; min-height: 0; padding-top: 0; padding-bottom: 0; }
 .meta-links [data-icon] svg { width: 14px; height: 14px; margin-top: 2px; fill: var(--text-muted); }
 .meta-links a { color: var(--primary); }
 
@@ -893,6 +896,10 @@ p.merge-group__cmp { flex-direction: row; align-items: center; gap: 6px; }
 .cat-card__have .icon svg, .cat-card__job .icon svg { width: 12px; height: 12px; fill: currentColor; }
 #cat-grid.is-loading .media-grid { opacity: .45; transition: opacity .15s; }
 .cat-have { margin-bottom: 16px; }
+.cat-have__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+/* A network share that isn't mounted: how to mount it */
+.share-help { margin-top: 8px; color: var(--text); }
+.share-help__code { margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: var(--surface-2, rgba(127,127,127,.12)); font-size: 12px; white-space: pre-wrap; word-break: break-all; user-select: all; }
 .cat-source, .cat-missing { margin-top: 16px; }
 .cat-source__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .cat-chapters { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; }

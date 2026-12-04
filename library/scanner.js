@@ -19,6 +19,7 @@ const config = require('../config');
 const metadata = require('./metadata');
 const tasks = require('./tasks');
 const backup = require('./backup');
+const netshare = require('./netshare');
 
 // Bump when what is read from files changes (2: ComicInfo genres kept apart from tags)
 const READ_VERSION = 2;
@@ -290,6 +291,9 @@ async function runScan(job) {
     const hasBooks = Object.values(store.db.books).some(b => b.libraryId === libraryId);
     if (!hasBooks && !lib.lastScan) job.mode = 'full';
     const prev = job.mode === 'full' ? null : loadIndex(libraryId);
+    // A network share: reached first (signed in to with its saved user name and password when it asks, on a Windows
+    // server); one that doesn't answer stops the scan here with nothing removed
+    try { await netshare.reach(lib.root); } catch (e) { log(`the library folder can't be reached: ${e.code || e.message} — nothing removed`); throw e; }
     const listing = await listFiles(lib, status, prev, job.mode === 'quick');
     status.filesSeen = listing.files.length;
     const full = job.mode === 'full';
@@ -398,15 +402,22 @@ async function runScan(job) {
       }
     }
 
-    // Remove books/series whose files are gone
+    // Remove books/series whose files are gone — not those under a folder that couldn't be read this time (a network
+    // share that didn't answer for a moment): they stay as they were until a scan can read it
+    const unread = listing.unreadDirs || [];
+    const underUnread = rel => unread.some(d => d === '' || rel === d || String(rel).startsWith(d + path.sep));
+    if (unread.length) log(`${unread.length} folder(s) couldn't be read this time: what the library has in them is kept`);
     let removed = 0;
     for (const b of Object.values(store.db.books)) {
-      if (b.libraryId === libraryId && !seenBooks.has(b.id)) { delete store.db.books[b.id]; removed++; }
+      if (b.libraryId === libraryId && !seenBooks.has(b.id)) {
+        if (underUnread(b.relPath)) { if (store.db.series[b.seriesId]) seenSeries.add(b.seriesId); continue; }
+        delete store.db.books[b.id]; removed++;
+      }
     }
     for (const s of Object.values(store.db.series)) {
       // (its folder is gone — maybe only for now: its Identify picks, edits, fetched metadata and cover are set
       // aside and given back if a scan finds it again)
-      if (s.libraryId === libraryId && !seenSeries.has(s.id)) { const kept = backup.setAside(s); metadata.forgetSeries(s, { keepCover: kept }); delete store.db.series[s.id]; anyChange = true; }
+      if (s.libraryId === libraryId && !seenSeries.has(s.id) && !(s.relPath && underUnread(s.relPath))) { const kept = backup.setAside(s); metadata.forgetSeries(s, { keepCover: kept }); delete store.db.series[s.id]; anyChange = true; }
     }
     // (collections and read lists keep the works and books that went: their ids come from their paths, so when a
     // folder that was unavailable comes back they're in them again. Only deleting works or a library removes them.)
@@ -443,7 +454,7 @@ async function runScan(job) {
   } catch (e) {
     if (e.code === 'cancelled') throw e; // stopped from the Processes page: not an error, it runs again later
     if (store.db.libraries[libraryId]) {
-      lib.scanError = e.code === 'ENOENT' ? 'folderNotFound' : (e.code === 'EACCES' || e.code === 'EPERM') ? 'folderNoAccess' : e.code === 'folderEmpty' ? 'folderEmpty' : e.message;
+      lib.scanError = e.code === 'ENOENT' ? 'folderNotFound' : (e.code === 'EACCES' || e.code === 'EPERM') ? 'folderNoAccess' : e.code === 'folderEmpty' ? 'folderEmpty' : /^(share[A-Z]|folder[A-Z])/.test(e.code || '') ? e.code : e.message;
       store.saveLibrary();
     }
     console.error(`[library] scan of "${lib.name}" failed: ${e.message}`);

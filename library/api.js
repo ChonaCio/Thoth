@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const store = require('./db');
 const scanner = require('./scanner');
+const netshare = require('./netshare');
 const metadata = require('./metadata');
 const rename = require('./rename');
 const terms = require('./metadata/terms');
@@ -67,6 +68,7 @@ function libraryView(lib, user) {
     const progress = scanner.scanning.get(lib.id);
     Object.assign(v, {
       root: lib.root, created: lib.created, lastScan: lib.lastScan || null, scanError: lib.scanError || null, oneshots: scanner.oneshotSettings(lib),
+      share: netshare.view(lib.root), // (a network share: its server and share, and its sign-in's user name — never the password)
       metadata: metadata.librarySettings(lib),
       metadataCount: stats.matched,
       scanProgress: progress ? Object.assign({}, progress, { serviceStopped: progress.queued && scanner.serviceState() !== 'running', progress: scanner.progressOf(progress) }) : null,
@@ -109,13 +111,17 @@ function parseDefaults(body, current) {
   }
   return d;
 }
-async function validateRoot(root) {
-  const abs = path.resolve(clean(root, 4096));
+// A folder on this computer, or a network share (\\NAS\Comics, smb://…, nfs://…: see netshare.js). login: the share's
+// user name and password (Windows server), saved and used to sign in when the share asks
+async function validateRoot(root, login) {
   if (!clean(root, 4096)) throw httpError(400, 'folderRequired');
+  const r = await netshare.resolve(clean(root, 4096)).catch(e => { throw Object.assign(httpError(e.status || 400, e.code || 'folderNotFound'), e.help ? { help: e.help } : {}); });
+  const abs = r.path;
+  if (login && typeof login === 'object' && r.net && r.net.unc) netshare.saveLogin(r.net.host, r.net.share, { user: login.user, password: login.password });
   let st;
-  try { st = await fs.promises.stat(abs); } catch { throw httpError(400, 'folderNotFound'); }
+  try { st = await netshare.reach(abs); } catch (e) { throw httpError(400, e.code && e.status ? e.code : 'folderNotFound'); }
   if (!st.isDirectory()) throw httpError(400, 'folderNotFound');
-  try { await fs.promises.access(abs, fs.constants.R_OK); } catch { throw httpError(400, 'folderNoAccess'); }
+  try { await fs.promises.access(abs, fs.constants.R_OK); } catch { throw httpError(400, r.net ? 'shareNeedsLogin' : 'folderNoAccess'); }
   const dataDir = path.resolve(store.DATA_DIR);
   if (abs === dataDir || abs.startsWith(dataDir + path.sep)) throw httpError(400, 'folderNotAllowed');
   return abs;
@@ -133,7 +139,11 @@ async function listFolders(p) {
     }
     p = '/';
   }
-  const abs = path.resolve(p);
+  // (a network address — \\NAS\Comics, smb://…, nfs://… — browsed as the folder the server reaches it through; an
+  // unreachable share answers within a time limit)
+  const r = await netshare.resolve(p).catch(e => { throw Object.assign(httpError(e.status || 400, e.code || 'folderNotFound'), e.help ? { help: e.help } : {}); });
+  const abs = r.path;
+  if (r.net) await netshare.reach(abs).catch(e => { throw httpError(400, e.status ? e.code : 'folderNotFound'); });
   let entries;
   try { entries = await fs.promises.readdir(abs, { withFileTypes: true }); } catch (e) {
     throw httpError(400, e.code === 'EACCES' || e.code === 'EPERM' ? 'folderNoAccess' : 'folderNotFound');
@@ -632,7 +642,7 @@ async function handle(ctx) {
     requireAdmin();
     const name = clean(body.name, 80);
     if (!name) throw httpError(400, 'nameRequired');
-    const root = await validateRoot(body.root);
+    const root = await validateRoot(body.root, body.shareLogin);
     if (Object.values(db.libraries).some(l => l.root === root)) throw httpError(409, 'folderInUse');
     const lib = { id: store.newId(), name, root, created: new Date().toISOString(), oneshots: parseOneshots(body) || { folder: '' },
       metadata: metadata.parseLibrarySettings(body.metadata || {}), defaults: parseDefaults(body.defaults) };
@@ -654,12 +664,13 @@ async function handle(ctx) {
       scanner.forgetIndex(lib.id);
       store.reindex();
       store.saveLibrary();
+      netshare.forgetUnused(); // (a share no library uses: its saved sign-in goes)
       return send(200, { ok: true });
     }
     if ('name' in body) { const name = clean(body.name, 80); if (!name) throw httpError(400, 'nameRequired'); lib.name = name; }
     let rescan = false;
     if ('root' in body) {
-      const root = await validateRoot(body.root);
+      const root = await validateRoot(body.root, body.shareLogin);
       if (root !== lib.root) {
         if (Object.values(db.libraries).some(l => l.id !== lib.id && l.root === root)) throw httpError(409, 'folderInUse');
         lib.root = root; rescan = 'full'; scanner.forgetIndex(lib.id); // another folder: start over
@@ -677,6 +688,7 @@ async function handle(ctx) {
     }
     if (body.defaults && typeof body.defaults === 'object') lib.defaults = parseDefaults(body.defaults, lib.defaults);
     store.saveLibrary();
+    netshare.forgetUnused();
     if (rescan) scanner.scanLibrary(lib.id, { mode: rescan, reason: 'settings' }).catch(() => {});
     return send(200, { library: libraryView(lib, user) });
   }
@@ -697,6 +709,11 @@ async function handle(ctx) {
       scanner.startSchedule();
     }
     return send(200, db.settings);
+  }
+  // GET /api/fs/network: whether this server signs in to shares itself (Windows) and the network shares it has
+  if (p === '/api/fs/network' && method === 'GET') {
+    requireAdmin();
+    return send(200, await netshare.overview());
   }
   if (p === '/api/fs' && method === 'GET') {
     requireAdmin();
@@ -895,7 +912,14 @@ async function handle(ctx) {
       if (!s) throw httpError(404, 'notFound');
       const owner = store.workOwnerId(s);
       const ids = [s.id, owner].concat(Object.values(db.series).filter(x => x.id !== s.id && store.workOwnerId(x) === owner).map(x => x.id));
-      return send(200, { works: catalog.worksForSeries([...new Set(ids)]) });
+      // (unmatched: the sites' entries said not to be this work — "Not this work" — with a way back)
+      const all = [...new Set(ids)];
+      return send(200, { works: catalog.worksForSeries(all), unmatched: all.flatMap(id => (db.series[id] ? catalog.unmatchedOf(db.series[id]).map(u => Object.assign(u, { seriesId: id })) : [])) });
+    }
+    // POST /api/catalog/in-library/unmatch { series, key, undo? }: "Not this work" — the catalog work isn't matched
+    // with that library work any more (undo: it is again)
+    if (p === '/api/catalog/in-library/unmatch' && method === 'POST') {
+      return send(200, catalog.unmatchLibrary(String((body || {}).key || ''), String((body || {}).series || ''), { undo: Boolean((body || {}).undo) }));
     }
     if (p === '/api/catalog/cover' && method === 'GET') {
       const img = await catalog.cover(String(q.get('key') || ''));

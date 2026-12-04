@@ -108,7 +108,10 @@ async function mapLimit(items, limit, fn) {
 async function listFiles(root, onProgress, opts = {}) {
   const prev = opts.prev && opts.prev.version === 1 && opts.prev.root === root ? opts.prev.dirs : null;
   const quick = Boolean(opts.quick && prev);
-  const dirs = {}, files = [], unsupported = [], errors = [];
+  // unreadDirs: folders (or folders with files) that couldn't be read this time, other than gone — a network share
+  // hiccup: what the library has under them is kept, not taken for removed
+  const dirs = {}, files = [], unsupported = [], errors = [], unreadDirs = [];
+  const gone = e => e && (e.code === 'ENOENT' || e.code === 'ENOTDIR');
   let seen = 0, dirsReused = 0, filesChecked = 0;
   const join = (rel, name) => (rel ? path.join(rel, name) : name);
   const tick = n => { const before = seen; seen += n; if (onProgress && Math.floor(seen / 200) !== Math.floor(before / 200)) onProgress(seen); };
@@ -118,6 +121,7 @@ async function listFiles(root, onProgress, opts = {}) {
     try { st = await fs.promises.stat(abs); } catch (e) {
       if (!rel) throw e; // the library folder itself must be readable
       errors.push(`${rel}: ${e.code || e.message}`);
+      if (!gone(e)) unreadDirs.push(rel);
       return;
     }
     const old = prev && prev[rel];
@@ -135,6 +139,7 @@ async function listFiles(root, onProgress, opts = {}) {
     try { entries = await fs.promises.readdir(abs, { withFileTypes: true }); } catch (e) {
       if (!rel) throw e;
       errors.push(`${rel}: ${e.code || e.message}`);
+      if (!gone(e)) unreadDirs.push(rel);
       return;
     }
     const entry = { mtimeMs: st.mtimeMs, files: [], dirs: [], unsupported: [] };
@@ -148,13 +153,16 @@ async function listFiles(root, onProgress, opts = {}) {
         else if (UNSUPPORTED_EXT.has(ext)) entry.unsupported.push(ent.name);
       }
     }
+    let statFailed = false;
     const stats = await mapLimit(books, 16, async name => {
-      try { const f = await fs.promises.stat(path.join(abs, name)); return [name, f.size, f.mtime.toISOString()]; } catch { return null; }
+      try { const f = await fs.promises.stat(path.join(abs, name)); return [name, f.size, f.mtime.toISOString()]; } catch (e) { if (!gone(e)) statFailed = true; return null; }
     });
     entry.files = stats.filter(Boolean);
+    // (a file that couldn't be checked: this folder isn't kept in the index, so the next scan reads it again)
+    if (statFailed) { unreadDirs.push(rel); errors.push(`${rel || '.'}: some files couldn't be checked`); }
     entry.dirs.sort(); entry.unsupported.sort();
     filesChecked += entry.files.length;
-    dirs[rel] = entry;
+    if (!statFailed) dirs[rel] = entry;
     for (const [name, size, modified] of entry.files) files.push({ rel: join(rel, name), size, fileModified: modified });
     for (const name of entry.unsupported) unsupported.push(join(rel, name));
     tick(entry.files.length);
@@ -163,7 +171,7 @@ async function listFiles(root, onProgress, opts = {}) {
   await visit('');
   if (onProgress) onProgress(files.length);
   return {
-    files, unsupported, errors,
+    files, unsupported, errors, unreadDirs,
     index: { version: 1, root, dirs },
     stats: { quick, dirs: Object.keys(dirs).length, dirsReused, filesChecked }
   };

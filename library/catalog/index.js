@@ -738,25 +738,64 @@ function libraryIndex() {
   const ver = store.generation();
   if (libIndexMemo.ver === ver) return libIndexMemo.idx;
   const byTitle = new Map(), byLink = new Map(), bySite = new Map();
+  const unmatched = new Map(); // a site's work key → the library works said not to be it (catalogUnmatched)
   for (const s of Object.values(db.series)) {
     if (s.hidden) continue;
+    for (const k of s.catalogUnmatched || []) { if (!unmatched.has(k)) unmatched.set(k, new Set()); unmatched.get(k).add(s.id); }
     const m = store.seriesMeta(s);
     for (const t of [m.title, s.name].concat(m.altTitles || [])) { const k = normTitle(t); if (k && k.length > 1 && !byTitle.has(k)) byTitle.set(k, s.id); }
     for (const u of m.links || []) { byLink.set(String(u).replace(/\/+$/, '').toLowerCase(), s.id); const x = fromUrl(u); if (x) bySite.set(x.provider + ':' + x.id, s.id); }
     for (const x of (s.provider && s.provider.matches) || []) bySite.set(x.provider + ':' + x.id, s.id);
   }
-  libIndexMemo = { ver, idx: { byTitle, byLink, bySite } };
+  libIndexMemo = { ver, idx: { byTitle, byLink, bySite, unmatched } };
   return libIndexMemo.idx;
 }
+// (a library work an administrator said isn't this site's work — "Not this work" — is never its match: the next
+// way of matching is tried instead)
 function libraryMatch(w) {
   const idx = libraryIndex();
+  const no = idx.unmatched.get(w.key);
+  const okId = id => (id && !(no && no.has(id)) ? id : null);
   const ids = siteIds(w).concat(fromUrl(w.url || '') ? [(x => x.provider + ':' + x.id)(fromUrl(w.url))] : []);
-  const site = ids.find(x => idx.bySite.has(x));
-  if (site) return { seriesId: idx.bySite.get(site), by: 'link' };
+  for (const x of ids) { const id = okId(idx.bySite.get(x)); if (id) return { seriesId: id, by: 'link' }; }
   const link = String(w.url || '').replace(/\/+$/, '').toLowerCase();
-  if (link && idx.byLink.has(link)) return { seriesId: idx.byLink.get(link), by: 'link' };
-  for (const t of [w.title].concat(w.altTitles || [])) { const k = normTitle(t); if (k && idx.byTitle.has(k)) return { seriesId: idx.byTitle.get(k), by: 'title' }; }
+  const byLink = link && okId(idx.byLink.get(link));
+  if (byLink) return { seriesId: byLink, by: 'link' };
+  for (const t of [w.title].concat(w.altTitles || [])) { const k = normTitle(t); const id = k && okId(idx.byTitle.get(k)); if (id) return { seriesId: id, by: 'title' }; }
   return null;
+}
+// "Not this work": the catalog work (key: any of its keys) is no longer matched with the library work seriesId —
+// every site's entry of it that was. undo: matched again. → { unmatched: the entries' keys }
+function unmatchLibrary(key, seriesId, { undo = false } = {}) {
+  const s = db.series[seriesId];
+  if (!s) throw Object.assign(new Error('Series not found'), { status: 404, code: 'notFound' });
+  const list = new Set(s.catalogUnmatched || []);
+  let keys;
+  if (undo) {
+    // (key: a site's entry, as listed under "Not matched", or the catalog work)
+    const it = itemByKey(key);
+    keys = it ? it.sources.map(x => x.key).filter(k => list.has(k)) : [key].filter(k => list.has(k));
+    if (!keys.length && list.has(key)) keys = [key];
+    for (const k of keys) list.delete(k);
+  } else {
+    const it = itemByKey(key);
+    if (!it) throw Object.assign(new Error('That work is not in the catalog'), { status: 404, code: 'notFound' });
+    // (its sites' entries matched with this library work; all of them when none is — matched through a version)
+    const members = it._members || [];
+    keys = members.filter(m => (libraryMatch(m) || {}).seriesId === seriesId).map(m => m.key);
+    if (!keys.length) keys = it.sources.map(x => x.key);
+    for (const k of keys) list.add(k);
+  }
+  if (list.size) s.catalogUnmatched = [...list]; else delete s.catalogUnmatched;
+  store.saveLibrary({ series: s });
+  return { unmatched: keys };
+}
+// The entries said not to be this library work, for its page (with a way back)
+function unmatchedOf(s) {
+  return (s.catalogUnmatched || []).map(k => {
+    const w = workByKey(k);
+    return { key: k, title: w ? w.title : k, source: w ? (db.catalogSources[w.sourceId] || {}).name || w.sourceId : null };
+  });
 }
 
 // The other way round: the catalog works matched with these library works (a library work's page links to them).
@@ -773,7 +812,7 @@ function worksForSeries(ids) {
   for (const id of ids) for (const it of bySeriesMemo.map.get(id) || []) {
     if (seen.has(it.key)) continue;
     seen.add(it.key);
-    out.push({ key: it.key, title: it.title, by: it.inLibrary.by, sources: [...new Set(it.sources.map(x => x.name))], chapters: it.chapters });
+    out.push({ key: it.key, title: it.title, by: it.inLibrary.by, seriesId: it.inLibrary.seriesId, sources: [...new Set(it.sources.map(x => x.name))], chapters: it.chapters });
   }
   // (matched by a site's address first: surer than by title)
   return out.sort((a, b) => (a.by === 'link' ? 0 : 1) - (b.by === 'link' ? 0 : 1)).slice(0, 10);
@@ -1703,4 +1742,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, worksForSeries, pumpCrawls };
+  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, worksForSeries, unmatchLibrary, unmatchedOf, pumpCrawls };

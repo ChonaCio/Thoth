@@ -611,6 +611,19 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     ok(inCat.status === 200 && inCat.data.works.length >= 1 && inCat.data.works.map(w => w.key).sort().join() === keys && inCat.data.works.every(w => w.title === 'Blue Moon' && w.sources.length && w.by) &&
       (await call('GET', `/api/catalog/in-library?series=${sid}`, null, bob)).status === 403 && (await call('GET', '/api/catalog/in-library?series=nope')).status === 404,
       `a library work lists the catalog works matched with it, for its page's links (${inCat.data.works.map(w => w.title + ' · ' + w.sources.join('+') + ' · by ' + w.by).join('; ')}); not for other users`);
+    // "Not this work": a wrong match removed (only that catalog work), and put back with Undo
+    const un = await call('POST', '/api/catalog/in-library/unmatch', { series: sid, key: blue.key });
+    const after = (await call('GET', '/api/catalog?limit=50')).data.items;
+    const inCat2 = (await call('GET', `/api/catalog/in-library?series=${sid}`)).data;
+    const blueNow = after.find(it => it.key === blue.key);
+    ok(un.status === 200 && un.data.unmatched.length === 1 && !blueNow.inLibrary && after.filter(it => it.inLibrary).length === 1 && !inCat2.works.some(w => w.key === blue.key) &&
+      inCat2.unmatched.length === 1 && inCat2.unmatched[0].title === 'Blue Moon' && inCat2.unmatched[0].seriesId === sid && !(await call('GET', `/api/catalog/work?key=${encodeURIComponent(blue.key)}`)).data.work.inLibrary &&
+      (await call('POST', '/api/catalog/in-library/unmatch', { series: sid, key: blue.key }, bob)).status === 403,
+      `"Not this work": that catalog work isn't matched with the library work any more (the other site's still is); the library work lists it as not matched (${inCat2.unmatched.map(u => u.title + ' · ' + u.source).join(', ')})`);
+    await call('POST', '/api/catalog/in-library/unmatch', { series: sid, key: inCat2.unmatched[0].key, undo: true });
+    const back = (await call('GET', '/api/catalog?limit=50')).data.items;
+    ok(back.find(it => it.key === blue.key).inLibrary && back.filter(it => it.inLibrary).length === 2 && !(await call('GET', `/api/catalog/in-library?series=${sid}`)).data.unmatched.length,
+      '…and Undo matches them again');
   }
   ok(blue.genres.join('|') === 'Fantasy|Sci-Fi' && blue.chapters === 4 && blue.lastChapter === '4', 'metadata read (genres with one name each, chapters, last chapter)');
   ok((await call('GET', '/api/catalog?inLibrary=no')).data.items.every(it => !it.inLibrary) && (await call('GET', `/api/catalog?source=${custom.id}`)).data.total === 2 && (await call('GET', '/api/catalog?q=luna')).data.items[0].title === 'Blue Moon',

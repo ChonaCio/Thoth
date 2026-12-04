@@ -12,6 +12,22 @@ No dependencies — plain HTML/CSS/JS plus a small Node server (Node.js 18+).
   startup and on a schedule (default hourly) only look into folders that changed, and only new or changed
   files are opened again. Full scans run only when you ask. Each library has a **default order** (A–Z,
   recently added, recently updated or score), a default chapter layout and a default reading mode.
+- **Network shares as libraries** (Windows shared folders, Samba, NAS): type the share as the library's folder —
+  `\\NAS\Comics\Manga`, `//NAS/Comics`, `smb://NAS/Comics` (also `cifs://`) or `nfs://NAS/volume1/comics`.
+  - *Windows server:* used directly. A share that asks to sign in gets a **user name and password** in the
+    library's settings (fields shown for a network address). They're kept on the server only (`data/shares.json`:
+    never sent to the browser, not logged, not in backups; forgotten with the last library on that share), and
+    Thoth signs in itself (`net use`, the password typed into its standard input, not on a command line) at
+    startup, before scans and when the library is saved. Running Thoth as a Windows service? Its account doesn't
+    see your mapped drive letters (Z:) — use the `\\NAS\share` address instead.
+  - *Linux / macOS server:* the share has to be mounted by the system (that takes root). An `smb://` or `nfs://`
+    address is looked up among the mounted shares and used through its mount point; one that isn't mounted is
+    refused **with how to mount it** (the `/etc/fstab` line — SMB with a credentials file — and the commands to
+    run). The folder browser lists the mounted network shares. Docker: mount the share on the host and add it as a
+    volume.
+  - *An unreachable share doesn't empty the library:* a server that doesn't answer is reported (within 15 s,
+    `THOTH_SHARE_TIMEOUT_MS`) and the scan stops with nothing removed; a folder that couldn't be read for a moment
+    (a network hiccup) keeps its works and books until a scan can read it.
 - **Metadata** from `ComicInfo.xml` inside CBZ files (title, number, summary, authors, publisher,
   genres, release date, manga reading direction, webtoon format). Administrators can override any of it;
   their edits survive rescans.
@@ -555,7 +571,10 @@ sites added as **sources**, with its metadata and chapter list.
   list (with links to the site) and, for a work you have, **the chapters your library doesn't have**. The other way
   round, a library work's page (for administrators) lists the catalog works matched with it under *Metadata from*,
   each linking to its catalog page (with its sites and chapter count; "matched by title" when it wasn't matched by a
-  site's link).
+  site's link). **Not this work** (on either page) removes a wrong match: that catalog work's sites are never
+  matched with that library work again (the next way of matching is tried instead), so the catalog, its missing
+  chapters and downloads no longer treat them as the same work. The library work's page lists them as *Not
+  matched* with **Undo**; the choice is kept with the work's edits (backups, and a work whose folder comes back).
 - **Merge tab (administrators):** the same work found on several sites (or twice on one) can become one catalog
   entry: the main one's title, cover and summary, every site's chapters. **Certain matches are merged without
   asking**, after every crawl: the same MangaDex entry, or the same title *and* an author or another title in

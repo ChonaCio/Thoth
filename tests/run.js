@@ -23,6 +23,7 @@ const SUITES = {
   covers: { file: 'test-covers.js', quick: true },     // Edit dialog data (value sources, new fields), cover picker
   rename: { file: 'test-rename.js', quick: true },     // batch renaming; metadata matching with alternative titles
   links: { file: 'test-links.js', quick: true },       // work links, JSON re-matching on updates, several matches, covers from links
+  netshare: { file: 'test-netshare.js', quick: true }, // network shares as libraries: addresses, mount help, sign-in kept on the server, a real \\localhost\C$ library on Windows
   identify: { file: 'test-identify.js', quick: true }, // Identify with several sites: in parallel, time limits, a lookup already running (stand-in sites)
   terms: { file: 'test-terms.js', quick: true },       // one name per genre/tag, sources combined, people filters, sort by score
   files: { file: 'test-files.js', quick: true },       // file management: deleting duplicates, merging works, works cache, covers ahead

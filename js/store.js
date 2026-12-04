@@ -21,7 +21,7 @@
     var data = null;
     try { data = await res.json(); } catch (e) { /* not JSON */ }
     if (!res.ok || !data) {
-      var err = { code: (data && data.error) || (res.status === 404 ? 'offline' : 'internal'), message: data && data.message, status: res.status };
+      var err = { code: (data && data.error) || (res.status === 404 ? 'offline' : 'internal'), message: data && data.message, status: res.status, help: data && data.help || null };
       if (res.status === 401 && typeof Store.onUnauthenticated === 'function' && url !== '/api/login') Store.onUnauthenticated();
       throw err;
     }

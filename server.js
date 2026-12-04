@@ -233,7 +233,8 @@ async function handleApi(req, res, url) {
   } catch (e) {
     if (!e.status || e.status >= 500) console.error('[api]', e.message);
     if (res.headersSent) return res.destroy();
-    return sendJson(res, e.status || 500, { error: e.code || 'internal', message: e.message });
+    // (help: how to fix it, when the error has one — e.g. how to mount a network share)
+    return sendJson(res, e.status || 500, Object.assign({ error: e.code || 'internal', message: e.message }, e.help && e.status < 500 ? { help: e.help } : {}));
   }
 }
 
@@ -321,6 +322,8 @@ require('./library/downloads').start(); // download jobs: runs still going, sche
 require('./library/cache/client').warmAll(); // caches saved to disk: back before the first request
 tasks.startCleanup(); // task log files older than Server settings → logRetentionDays
 require('./library/background').start(); // covers read ahead by the caches: tasks too
+// Windows: network shares with a saved sign-in signed in to (books read before any scan need them too)
+require('./library/netshare').connectLibraries().catch(e => console.error('[library] network shares:', e.message));
 
   scanner.startSchedule();
 });

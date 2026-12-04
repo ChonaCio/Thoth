@@ -41,6 +41,7 @@ function workEdits() {
     if (s.hidden) e.hidden = clone(s.hidden);
     if (s.mergedTitles && s.mergedTitles.length) e.mergedTitles = clone(s.mergedTitles);
     if (s.provider && s.provider.locked) e.locked = clone(s.provider.locked);
+    if (s.catalogUnmatched && s.catalogUnmatched.length) e.catalogUnmatched = clone(s.catalogUnmatched); // ("Not this work")
     if (Object.keys(e).length) series[s.id] = e;
   }
   for (const b of Object.values(db.books)) if (b.overrides && Object.keys(b.overrides).length) books[b.id] = { overrides: clone(b.overrides) };
@@ -197,6 +198,7 @@ function applySeriesEdit(s, e) {
   if (e.overrides) s.overrides = clone(e.overrides);
   if (e.hidden) s.hidden = clone(e.hidden); else if ('hidden' in e && !e.hidden) delete s.hidden;
   if (e.mergedTitles) s.mergedTitles = clone(e.mergedTitles);
+  if (Array.isArray(e.catalogUnmatched)) s.catalogUnmatched = e.catalogUnmatched.map(String).slice(0, 500);
   if (e.customCover) s.customCover = clone(e.customCover);
   if (e.created) s.created = e.created;
   // (set aside by a scan: everything that was fetched — no new lookup — with the Identify picks)
@@ -213,6 +215,7 @@ function setAside(s) {
   if (s.overrides && Object.keys(s.overrides).length) e.overrides = clone(s.overrides);
   if (s.hidden) e.hidden = clone(s.hidden);
   if (s.mergedTitles && s.mergedTitles.length) e.mergedTitles = clone(s.mergedTitles);
+  if (s.catalogUnmatched && s.catalogUnmatched.length) e.catalogUnmatched = clone(s.catalogUnmatched);
   if (s.customCover) e.customCover = clone(s.customCover);
   if (s.provider) e.provider = clone(s.provider);
   if (!Object.keys(e).length) return false;

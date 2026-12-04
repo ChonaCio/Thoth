@@ -818,14 +818,19 @@
     return m ? m[1] : url;
   }
   // cat (administrators): the external catalog's works matched with this one → a link to each one's page
-  function metadataBlock(s, cat) {
+  // unmatched: the catalog's entries said not to be this work ("Not this work"), each with Undo
+  function metadataBlock(s, cat, unmatched) {
     var md = s.metadata, loc = s.localSources || [], urls = s.links || [];
     if (!md && !loc.length && !urls.length && !isAdmin()) return '';
     var catLines = (cat || []).map(function (c) {
       var note = t('cat.inCatalogNote', { sites: c.sources.join(', '), count: c.chapters }) + (c.by === 'title' ? ' · ' + t('cat.inCatalogByTitle') : '');
-      return '<li>' + icon('travel_explore') + ' <a href="#catalog/work?key=' + encodeURIComponent(c.key) + '">' + esc(t('cat.inCatalog', { title: c.title })) + '</a>' +
-        ' <span class="muted">· ' + esc(note) + '</span></li>';
-    });
+      return '<li>' + icon('travel_explore') + ' <span><a href="#catalog/work?key=' + encodeURIComponent(c.key) + '">' + esc(t('cat.inCatalog', { title: c.title })) + '</a>' +
+        ' <span class="muted">· ' + esc(note) + '</span></span>' +
+        ' <button type="button" class="btn btn--text btn--small btn--danger" data-lib="cat-unmatch" data-key="' + esc(c.key) + '" data-id="' + esc(c.seriesId || s.id) + '" data-title="' + esc(c.title) + '" title="' + esc(t('cat.unmatchHelp')) + '">' + icon('link_off') + esc(t('cat.unmatch')) + '</button></li>';
+    }).concat((unmatched || []).map(function (u) {
+      return '<li class="muted">' + icon('link_off') + ' <span>' + esc(t('cat.unmatched', { title: u.title }) + (u.source ? ' (' + u.source + ')' : '')) + '</span>' +
+        ' <button type="button" class="btn btn--text btn--small" data-lib="cat-rematch" data-key="' + esc(u.key) + '" data-id="' + esc(u.seriesId || s.id) + '">' + icon('undo') + esc(t('cat.rematch')) + '</button></li>';
+    }));
     // One line per source: the folder sources (JSON files), then every link of the work (its pages on the
     // metadata sites it was matched to, links from its JSON files, links added by hand)
     var lines = loc.map(function (l) {
@@ -915,7 +920,7 @@
                 (s.hidden ? '' : '<button class="btn btn--text btn--danger" data-lib="series-delete" data-id="' + s.id + '">' + icon('delete') + esc(t('del.button')) + '</button>') : '') +
             '</div>' +
             (w.summary ? '<p class="detail__summary">' + esc(w.summary) + '</p>' : '') +
-            metadataBlock(w, d.catalog) +
+            metadataBlock(w, d.catalog, d.catalogUnmatched) +
             (d.collections.length ? '<div class="detail__in"><span class="muted small">' + esc(t('series.inCollections')) + '</span>' +
               chips(d.collections.map(function (c) { return '<a href="#collection/' + c.id + '">' + esc(c.name) + '</a>'; }), 'chip--link') + '</div>' : '') +
             (isAdmin() && s.path != null ? '<p class="muted small detail__path">' + icon('folder_open') + esc(s.path || '/') + '</p>' : '') +
@@ -935,7 +940,8 @@
         api('GET', '/api/catalog/in-library?series=' + encodeURIComponent(id)).then(function (r) {
           if (cache.series[id] !== d) return;
           d.catalog = r.works || [];
-          if (d.catalog.length) A().rerenderIf(route.hash);
+          d.catalogUnmatched = r.unmatched || [];
+          if (d.catalog.length || d.catalogUnmatched.length) A().rerenderIf(route.hash);
         }, function () { /* no catalog: nothing to link */ });
       });
     }
@@ -1232,7 +1238,8 @@
           return '<section class="card lib-card">' +
             '<div class="lib-card__head"><span class="lib-card__icon">' + icon('library') + '</span>' +
               '<div class="lib-card__text"><h2 class="card__title"><a href="#library/' + l.id + '">' + esc(l.name) + '</a></h2>' +
-              '<p class="muted small lib-card__path">' + icon('folder_open') + '<span>' + esc(l.root) + '</span></p></div></div>' +
+              '<p class="muted small lib-card__path">' + icon(l.share ? 'lan' : 'folder_open') + '<span>' + esc(l.root) +
+                (l.share ? ' · ' + esc(t('share.badge', { proto: l.share.proto === 'nfs' ? 'NFS' : 'SMB', name: (l.share.host || '') + (l.share.share ? '/' + l.share.share : '') }) + (l.share.login ? ' · ' + t('share.signedInAs', { user: l.share.login.user }) : '')) : '') + '</span></p></div></div>' +
             '<p class="small">' + esc(count(l.seriesCount, 'lib.seriesCount1', 'lib.seriesCount')) + ' · ' + esc(count(l.booksCount, 'lib.bookCount1', 'lib.booksCount')) + '</p>' +
             '<p class="muted small">' + esc(oneshotsOf(l).folder
               ? t('manage.oneshotsLineExtra', { folder: oneshotsOf(l).folder })
@@ -1980,7 +1987,8 @@
     var miss = w.missing;
     var lib = w.inLibrary ? '<div class="banner banner--ok cat-have"><div><strong>' + esc(t('cat.inLibraryAs', { title: w.inLibrary.title })) + '</strong>' +
         (miss ? '<p class="small">' + esc(miss.chapters.length ? t('cat.missingCount', { count: miss.chapters.length, have: miss.have }) : t('cat.missingNone', { have: miss.have })) + '</p>' : '') + '</div>' +
-        '<a class="btn btn--primary" href="#series/' + w.inLibrary.seriesId + '">' + esc(t('cat.openInLibrary')) + '</a></div>' : '';
+        '<div class="cat-have__acts"><a class="btn btn--primary" href="#series/' + w.inLibrary.seriesId + '">' + esc(t('cat.openInLibrary')) + '</a>' +
+        '<button type="button" class="btn btn--text btn--small" data-lib="cat-unmatch" data-key="' + esc(w.key) + '" data-id="' + esc(w.inLibrary.seriesId) + '" data-title="' + esc(w.inLibrary.title) + '" title="' + esc(t('cat.unmatchHelp')) + '">' + icon('link_off') + esc(t('cat.unmatch')) + '</button></div></div>' : '';
     var missingList = miss && miss.chapters.length ? '<details class="card card--wide cat-missing"><summary class="card__title">' + esc(t('cat.missingTitle', { count: miss.chapters.length })) + '</summary><ul class="cat-chapters">' +
         miss.chapters.slice(0, 500).map(function (c) { return '<li' + (c.pr ? ' class="is-premium"' : '') + '><span class="cat-ch__n">' + esc(c.n) + '</span><span class="cat-ch__t">' + esc(c.t || '') + premiumBadge(c) + '</span><span class="muted small">' + esc(c.source) + '</span>' +
           (c.u ? '<a class="small" href="' + esc(c.u) + '" target="_blank" rel="noopener noreferrer">' + icon('open_in_new') + '</a>' : '') + '</li>'; }).join('') + '</ul></details>' : '';
@@ -4748,7 +4756,8 @@
         return '<div class="field" data-field="' + f.name + '"' + (f.showWhen ? ' data-show-when="' + esc(JSON.stringify(f.showWhen)) + '"' : '') + '><label class="checkbox"><input type="checkbox" id="' + id + '" name="' + f.name + '"' + (f.value ? ' checked' : '') + ' />' +
           '<span>' + esc(f.label) + '</span></label>' + (f.help ? '<small class="field__help">' + esc(f.help) + '</small>' : '') + '</div>';
       }
-      else input = '<input id="' + id + '" name="' + f.name + '" value="' + esc(f.value || '') + '" placeholder="' + esc(f.placeholder || '') + '"' + (f.type === 'date' ? ' type="text" inputmode="numeric"' : '') + ' />';
+      else if (f.type === 'password') input = '<input id="' + id + '" name="' + f.name + '" type="password" value="" autocomplete="new-password" placeholder="' + esc(f.placeholder || '') + '" />';
+      else input = '<input id="' + id + '" name="' + f.name + '" value="' + esc(f.value || '') + '" placeholder="' + esc(f.placeholder || '') + '"' + (f.type === 'date' ? ' type="text" inputmode="numeric"' : '') + (f.autocomplete ? ' autocomplete="' + f.autocomplete + '"' : '') + ' />';
       return '<div class="field" data-field="' + f.name + '"' + (f.showWhen ? ' data-show-when="' + esc(JSON.stringify(f.showWhen)) + '"' : '') + '>' +
         '<label for="' + id + '">' + esc(f.label) + '</label>' + input + (f.help ? '<small class="field__help">' + esc(f.help) + '</small>' : '') + '</div>';
     }).join('') + (opts.note ? '<p class="field__help">' + esc(opts.note) + '</p>' : '');
@@ -4760,7 +4769,7 @@
   }
   function formValues() {
     var v = {};
-    $$('#form-dialog-fields [name]').forEach(function (el) { v[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim(); });
+    $$('#form-dialog-fields [name]').forEach(function (el) { v[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'password' ? el.value : el.value.trim(); });
     $$('#form-dialog-fields [data-providers]').forEach(function (list) {
       v[list.dataset.providers] = $$('.prov-item', list).map(function (li) { return { id: li.dataset.id, enabled: $('input', li).checked }; });
     });
@@ -4769,14 +4778,28 @@
   function syncShowWhen() {
     var v = formValues();
     $$('#form-dialog-fields [data-show-when]').forEach(function (el) {
-      // One condition { field, value (or list of values) }, or a list of them that must all hold
+      // One condition { field, value (or list of values) } or { field, match: a pattern }, or a list of them that must
+      // all hold
       var conds = [].concat(JSON.parse(el.dataset.showWhen));
-      el.hidden = !conds.every(function (w) { return Array.isArray(w.value) ? w.value.indexOf(v[w.field]) !== -1 : v[w.field] === w.value; });
+      el.hidden = !conds.every(function (w) {
+        if (w.match) return new RegExp(w.match, 'i').test(v[w.field] || '');
+        return Array.isArray(w.value) ? w.value.indexOf(v[w.field]) !== -1 : v[w.field] === w.value;
+      });
     });
   }
   function formError(err) {
-    $('#form-dialog-error').textContent = typeof err === 'string' ? err : A().errMsg(err);
-    $('#form-dialog-error').hidden = false;
+    var box = $('#form-dialog-error');
+    box.textContent = typeof err === 'string' ? err : A().errMsg(err);
+    // A network share that isn't mounted on a Linux/macOS server: how to mount it (an /etc/fstab line, the commands)
+    var h = err && typeof err === 'object' && err.help;
+    if (h && h.fstab) {
+      var pre = document.createElement('div');
+      pre.className = 'share-help';
+      pre.innerHTML = '<p class="small">' + esc(t('share.mountHelp', { folder: h.folder })) + '</p><pre class="share-help__code">' + esc((h.commands || [h.fstab]).join('\n')) + '</pre>' +
+        (h.credentialsFile ? '<p class="small muted">' + esc(t('share.credHelp', { file: h.credentialsFile })) + '</p>' : '');
+      box.appendChild(pre);
+    }
+    box.hidden = false;
   }
 
   // Server folder browser inside the dialog (headless servers have no file picker)
@@ -4784,8 +4807,15 @@
     var box = $('#folder-browser');
     box.hidden = false;
     box.innerHTML = spinner;
-    api('GET', '/api/fs?path=' + encodeURIComponent(p || '')).then(function (r) {
-      box.innerHTML =
+    Promise.all([api('GET', '/api/fs?path=' + encodeURIComponent(p || '')), loadNetInfo()]).then(function (all) {
+      var r = all[0], net = all[1] || {};
+      // At the top (drives / the root folder): the network shares the server has, and how to type one
+      var top = !r.path || r.path === '/';
+      var shares = top ? '<p class="small folder-browser__hint">' + icon('lan') + ' ' + esc(t(net.signIn ? 'share.browseHintWin' : 'share.browseHint')) + '</p>' +
+        ((net.shares || []).length ? '<ul class="folder-browser__list">' + net.shares.map(function (s) {
+          return '<li><button type="button" class="folder-browser__item" data-fd="open" data-path="' + esc(s.path) + '">' + icon('lan') + '<span>' + esc(s.name) + (s.path !== s.name ? ' <span class="muted small">' + esc(s.path) + '</span>' : '') + '</span></button></li>';
+        }).join('') + '</ul>' : '') : '';
+      box.innerHTML = shares +
         '<div class="folder-browser__head">' +
           (r.parent !== null ? '<button type="button" class="icon-btn icon-btn--sm" data-fd="up" data-path="' + esc(r.parent) + '" data-icon="arrow_upward" title="' + esc(t('manage.up')) + '" aria-label="' + esc(t('manage.up')) + '"></button>' : '') +
           '<code class="folder-browser__path">' + esc(r.path || t('manage.drives')) + '</code>' +
@@ -4796,7 +4826,10 @@
           return '<li><button type="button" class="folder-browser__item" data-fd="open" data-path="' + esc(d.path) + '">' + icon('folder') + '<span>' + esc(d.name) + '</span></button></li>';
         }).join('') : '<li class="muted small folder-browser__empty">' + esc(t('manage.noFolders')) + '</li>') + '</ul>';
       renderIcons(box);
-    }, function (e) { box.innerHTML = '<p class="notice notice--error">' + esc(A().errMsg(e)) + '</p>'; });
+    }, function (e) {
+      box.innerHTML = '<p class="notice notice--error">' + esc(A().errMsg(e)) + '</p>' +
+        (e && e.help && e.help.fstab ? '<p class="small">' + esc(t('share.mountHelp', { folder: e.help.folder })) + '</p><pre class="share-help__code">' + esc((e.help.commands || [e.help.fstab]).join('\n')) + '</pre>' : '');
+    });
   }
 
   /* ================= ACTIONS ================= */
@@ -5193,10 +5226,25 @@
       '</span></li>';
   }
 
-  function libraryForm(lib) {
-    loadProviders().then(function (all) { libraryFormWith(lib, all); });
+  // Network shares: what this server can do with them (Windows: signs in itself; Linux/macOS: mounted shares only)
+  var netInfo = null;
+  function loadNetInfo() {
+    if (netInfo) return Promise.resolve(netInfo);
+    return api('GET', '/api/fs/network').then(function (r) { netInfo = r; return r; }, function () { return { signIn: false, shares: [] }; });
   }
-  function libraryFormWith(lib, all) {
+  // A network address typed as a folder: \\NAS\Comics, //NAS/Comics, smb://…, cifs://…, nfs://…
+  var NET_PATH = '^(\\\\\\\\|//|smb://|cifs://|nfs://)';
+  function libraryForm(lib) {
+    Promise.all([loadProviders(), loadNetInfo()]).then(function (r) { libraryFormWith(lib, r[0], r[1]); });
+  }
+  function libraryFormWith(lib, all, net) {
+    net = net || {};
+    var login = lib && lib.share && lib.share.login;
+    // (sign-in for a share that asks: on a Windows server, which signs in itself; elsewhere the system mounts it)
+    var shareFields = net.signIn ? [
+      { name: 'shareUser', label: t('share.user'), value: login ? login.user : '', placeholder: t('share.userPh'), autocomplete: 'off', help: t('share.userHelp'), showWhen: { field: 'root', match: NET_PATH } },
+      { name: 'sharePassword', type: 'password', label: t('share.password'), placeholder: login && login.hasPassword ? t('share.passwordKept') : '', help: t('share.passwordHelp'), showWhen: { field: 'root', match: NET_PATH } }
+    ] : [];
     var md = (lib && lib.metadata) || {};
     var metaFields = all.length ? [
       { name: 'metaProviders', label: t('meta.providers'), type: 'providers', value: libraryProviders(lib, all), help: t('meta.providersHelp') },
@@ -5222,14 +5270,17 @@
       submitLabel: lib ? t('common.save') : t('manage.add'),
       fields: [
         { name: 'name', label: t('manage.name'), value: lib ? lib.name : '', placeholder: 'Comics' },
-        { name: 'root', label: t('manage.folder'), type: 'folder', value: lib ? lib.root : '', placeholder: '/media/comics' },
+        { name: 'root', label: t('manage.folder'), type: 'folder', value: lib ? lib.root : '', placeholder: '/media/comics', help: t(net.signIn ? 'share.folderHelpWin' : 'share.folderHelp') }
+      ].concat(shareFields, [
         // One-shots: on by default, using the library folder itself
         // Files directly in the library folder are always individual works; optionally one more folder
         { name: 'oneshotsFolder', label: t('manage.oneshotsFolderExtra'), value: lib ? oneshotsOf(lib).folder : '',
           placeholder: t('manage.oneshotsNone'), help: t('manage.oneshotsHelpExtra') }
-      ].concat(defaultFields, metaFields),
+      ], defaultFields, metaFields),
       onSubmit: function (v) {
         var body = { name: v.name, root: v.root, oneshotsFolder: v.oneshotsFolder, defaults: { sort: v.defSort, bookOrder: v.defBookOrder, bookLayout: v.defLayout, readingDirection: v.defDirection } };
+        // (a network share's sign-in; an empty password keeps the one saved, an empty user name forgets it)
+        if (net.signIn && new RegExp(NET_PATH, 'i').test(v.root)) body.shareLogin = { user: v.shareUser || '', password: v.sharePassword || '' };
         if (v.metaProviders) body.metadata = { providers: v.metaProviders, autoFetch: v.metaAutoFetch, cover: v.metaCover };
         var req = lib ? api('PATCH', '/api/libraries/' + lib.id, body) : api('POST', '/api/libraries', body);
         return req.then(function () {
@@ -5653,6 +5704,15 @@
           invalidate(); markStale(cache.series); refreshCurrent();
         }, function (e) { btn.disabled = false; fail(e); });
       case 'meta-identify': return openIdentify(id);
+      // "Not this work": a catalog work wrongly matched with a library work (both pages); Undo puts it back
+      case 'cat-unmatch':
+      case 'cat-rematch':
+        if (action === 'cat-unmatch' && !confirm(t('cat.unmatchConfirm', { title: btn.dataset.title || '' }))) return;
+        btn.disabled = true;
+        return api('POST', '/api/catalog/in-library/unmatch', { series: id, key: btn.dataset.key, undo: action === 'cat-rematch' }).then(function () {
+          A().toast(t(action === 'cat-unmatch' ? 'cat.unmatchedDone' : 'cat.rematchedDone'));
+          cache.catWork = {}; cache.catalog = null; markStale(cache.series); refreshCurrent();
+        }, function (e) { btn.disabled = false; fail(e); });
       case 'meta-clear':
         if (!confirm(t('meta.clearConfirm'))) return;
         return api('DELETE', '/api/series/' + id + '/metadata').then(function () {
@@ -5819,6 +5879,8 @@
       if (e.target.id === 'cover-upload') { readCoverFile(e.target.files && e.target.files[0]); e.target.value = ''; return; }
       syncShowWhen();
     });
+    // (fields shown for what's being typed: a network share's sign-in for a network address)
+    $('#form-dialog-fields').addEventListener('input', function (e) { if (e.target.name === 'root') syncShowWhen(); });
     $('#form-dialog-fields').addEventListener('click', function (e) {
       var pick = e.target.closest('[data-pick]');
       if (pick) return pickCover(pick.dataset.pick);
@@ -5837,7 +5899,7 @@
       var input = $('#form-dialog-fields input[name="root"]');
       if (b.dataset.fd === 'browse') browseFolders(input.value);
       if (b.dataset.fd === 'open' || b.dataset.fd === 'up') browseFolders(b.dataset.path);
-      if (b.dataset.fd === 'use') { input.value = b.dataset.path; $('#folder-browser').hidden = true; input.focus(); }
+      if (b.dataset.fd === 'use') { input.value = b.dataset.path; $('#folder-browser').hidden = true; input.focus(); syncShowWhen(); }
     });
   }
 
