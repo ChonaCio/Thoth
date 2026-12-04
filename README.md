@@ -187,7 +187,7 @@ them in small batches, each process reading several files at once. Libraries are
 | --- | --- | --- |
 | Scan processes | CPU cores − 1, up to 4 | Processes reading files in parallel. More = faster on multi-core servers (~40 MB memory each, only while scanning). As many libraries are scanned at the same time (each lists its folders on its own process, and every process helps read files), e.g. at start-up. Changing it during a scan restarts the scan with the new number. |
 | Files at once per process | 4 | Files each process reads at the same time. Higher helps fast disks and network storage; lower is gentler on slow disks. |
-| Works looked up at once | 3 | Metadata lookups running in parallel (1–8). Each site still gets a pause between requests. |
+| Works looked up at once | 3 | Metadata lookups running in parallel (1–8). Each site still gets a pause between requests. Only the sites turned on for the work's library are asked (a site turned off is skipped even if an entry was picked there with *Identify*), and each work's line in the task's log says where its time went: the sites asked, the slowest one, folder sources and covers. |
 | Sources crawled at once | 2 | External catalog crawls running at the same time (1–8), each its own process; others wait in line. |
 | Keep task logs (days) | 30 | Each task's log file (Logs page) is deleted after this many days; checked every hour. |
 | Works read at once per crawl | 3 | Works one crawl reads at the same time (1–8), for sources without their own *Works at once*; also the requests to the site in progress at once. Each pauses before its next request, and a site whose robots.txt sets a `Crawl-delay` gets one request at a time. |
@@ -271,7 +271,11 @@ order them with the arrows.
   you can pick several sites at once, e.g. AniList *and* Kitsu, which then runs **in the background as a task**
   (Processes → Tasks) while you keep using the app, and the page updates when it's done — the sites are asked at
   the same time, each for at most 45 s (one that doesn't answer is left out this time, and its log says so), and
-  if the work was being looked up already, Identify waits for that and then uses your picks; the picks stick for
+  if the work was being looked up already, Identify waits for that and then uses your picks. **Identify replaces a
+  wrong identification**: the dialog shows what the work is matched with now, and your picks replace it — the
+  sites you don't pick are searched again with the picked work's titles (not sent back to their old entries by
+  the old match's addresses, nor searched with its alternative titles), and the old cover, links, titles and
+  summary go with it. Tick *Keep the current matches of the sites I don't pick* to add a site instead; the picks stick for
   future refreshes, and they're kept even while the work's folder is unavailable: when a scan doesn't find a
   folder, the work's Identify picks, edits, fetched metadata and cover are set aside for up to 180 days and given
   back as soon as a scan finds it again, with nothing looked up again) and

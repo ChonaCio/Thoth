@@ -513,6 +513,12 @@ a.chip--filter:hover { background: var(--hover); color: var(--text); }
 .identify__item.is-selected { background: var(--primary-soft); }
 .identify__pick.is-selected { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .identify__picked { margin-right: auto; align-self: center; }
+/* What the work is matched with now (replaced by the picks), and "keep the other sites' matches" */
+.identify__current { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.identify__current .chip a { color: inherit; }
+/* (its own line above the buttons: the dialog's footer wraps) */
+#identify-dialog .form__actions { flex-wrap: wrap; }
+.identify__keep { flex: 1 1 100%; order: -1; }
 
 /* ---- Work page: "Metadata from" lines ---- */
 .meta-links { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }

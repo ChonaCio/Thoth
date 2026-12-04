@@ -1295,31 +1295,41 @@
   add('en', {
     'edit.links': 'Links', 'edit.linksHelp': 'One web address per line (its pages on metadata sites or elsewhere). Links to a metadata site are used as exact matches and to find covers.',
     'meta.select': 'Select', 'meta.selected': 'Selected', 'meta.useSelected': 'Use selected ({count})', 'meta.picked': 'Picked: {names}',
-    'meta.identifyIntro': 'Search the metadata sites and pick the right match on each site you want (one per site, several sites at once). They’re used for this work from now on.',
+    'meta.identifyIntro': 'Search the metadata sites and pick the right match on each site you want (one per site, several sites at once). The picks replace what the work is matched with now — a wrong identification included — and the other sites are searched again with the picked work’s titles.',
+    'meta.identifyNow': 'Matched now:',
+    'meta.identifyKeep': 'Keep the current matches of the sites I don’t pick',
     'err.invalidLink': 'Links must be web addresses (https://…), one per line.'
   });
   add('es', {
     'edit.links': 'Enlaces', 'edit.linksHelp': 'Una dirección web por línea (sus páginas en sitios de metadatos u otros). Los enlaces a un sitio de metadatos se usan como coincidencias exactas y para buscar portadas.',
     'meta.select': 'Elegir', 'meta.selected': 'Elegida', 'meta.useSelected': 'Usar las elegidas ({count})', 'meta.picked': 'Elegidas: {names}',
-    'meta.identifyIntro': 'Busca en los sitios de metadatos y elige la coincidencia correcta en cada sitio que quieras (una por sitio, varios sitios a la vez). Se usarán para esta obra a partir de ahora.',
+    'meta.identifyIntro': 'Busca en los sitios de metadatos y elige la coincidencia correcta en cada sitio que quieras (una por sitio, varios sitios a la vez). Lo elegido reemplaza aquello con lo que la obra está identificada ahora —también una identificación errónea— y los demás sitios se vuelven a buscar con los títulos de la obra elegida.',
+    'meta.identifyNow': 'Identificada ahora como:',
+    'meta.identifyKeep': 'Conservar las coincidencias actuales de los sitios que no elija',
     'err.invalidLink': 'Los enlaces deben ser direcciones web (https://…), una por línea.'
   });
   add('fr', {
     'edit.links': 'Liens', 'edit.linksHelp': 'Une adresse web par ligne (ses pages sur des sites de métadonnées ou ailleurs). Les liens vers un site de métadonnées servent de correspondance exacte et à trouver des couvertures.',
     'meta.select': 'Choisir', 'meta.selected': 'Choisie', 'meta.useSelected': 'Utiliser la sélection ({count})', 'meta.picked': 'Choisies : {names}',
-    'meta.identifyIntro': 'Cherchez sur les sites de métadonnées et choisissez la bonne correspondance sur chaque site voulu (une par site, plusieurs sites à la fois). Elles seront utilisées pour cette œuvre.',
+    'meta.identifyIntro': 'Cherchez sur les sites de métadonnées et choisissez la bonne correspondance sur chaque site voulu (une par site, plusieurs sites à la fois). Ces choix remplacent ce à quoi l’œuvre est associée maintenant — une identification erronée comprise — et les autres sites sont recherchés à nouveau avec les titres de l’œuvre choisie.',
+    'meta.identifyNow': 'Associée maintenant à :',
+    'meta.identifyKeep': 'Garder les correspondances actuelles des sites que je ne choisis pas',
     'err.invalidLink': 'Les liens doivent être des adresses web (https://…), une par ligne.'
   });
   add('de', {
     'edit.links': 'Links', 'edit.linksHelp': 'Eine Webadresse pro Zeile (seine Seiten auf Metadaten-Seiten oder anderswo). Links zu einer Metadaten-Seite werden als exakte Treffer und zur Cover-Suche genutzt.',
     'meta.select': 'Wählen', 'meta.selected': 'Gewählt', 'meta.useSelected': 'Auswahl verwenden ({count})', 'meta.picked': 'Gewählt: {names}',
-    'meta.identifyIntro': 'Durchsuche die Metadaten-Seiten und wähle auf jeder gewünschten Seite den richtigen Treffer (einer pro Seite, mehrere Seiten gleichzeitig). Sie werden ab jetzt für dieses Werk verwendet.',
+    'meta.identifyIntro': 'Durchsuche die Metadaten-Seiten und wähle auf jeder gewünschten Seite den richtigen Treffer (einer pro Seite, mehrere Seiten gleichzeitig). Die Auswahl ersetzt, womit das Werk jetzt verknüpft ist – auch eine falsche Zuordnung –, und die anderen Seiten werden mit den Titeln des gewählten Werks neu durchsucht.',
+    'meta.identifyNow': 'Jetzt verknüpft mit:',
+    'meta.identifyKeep': 'Die aktuellen Treffer der Seiten behalten, die ich nicht wähle',
     'err.invalidLink': 'Links müssen Webadressen sein (https://…), eine pro Zeile.'
   });
   add('pt', {
     'edit.links': 'Links', 'edit.linksHelp': 'Um endereço web por linha (suas páginas em sites de metadados ou outros). Links para um site de metadados são usados como correspondências exatas e para achar capas.',
     'meta.select': 'Escolher', 'meta.selected': 'Escolhida', 'meta.useSelected': 'Usar as escolhidas ({count})', 'meta.picked': 'Escolhidas: {names}',
-    'meta.identifyIntro': 'Pesquise nos sites de metadados e escolha a correspondência certa em cada site que quiser (uma por site, vários sites de uma vez). Elas serão usadas para esta obra daqui em diante.',
+    'meta.identifyIntro': 'Pesquise nos sites de metadados e escolha a correspondência certa em cada site que quiser (uma por site, vários sites de uma vez). As escolhas substituem aquilo com que a obra está identificada agora — inclusive uma identificação errada — e os outros sites são pesquisados de novo com os títulos da obra escolhida.',
+    'meta.identifyNow': 'Identificada agora como:',
+    'meta.identifyKeep': 'Manter as correspondências atuais dos sites que eu não escolher',
     'err.invalidLink': 'Os links devem ser endereços web (https://…), um por linha.'
   });
 

@@ -302,6 +302,8 @@
     <form id="identify-form" class="form" novalidate>
       <h2 class="dialog__title" data-i18n="meta.identifyTitle">Identify</h2>
       <p class="muted small" data-i18n="meta.identifyIntro">Search the metadata sites and pick the right match. Its metadata is used for this work from now on.</p>
+      <!-- (what the work is matched with now: replaced by the picks unless "keep" is ticked) -->
+      <div class="identify__current" id="identify-current" hidden></div>
       <div class="identify__search">
         <input id="identify-q" type="search" spellcheck="false" data-i18n-placeholder="meta.identifySearch" />
         <button type="submit" class="btn btn--primary" data-i18n="meta.search">Search</button>
@@ -311,6 +313,7 @@
       <div class="identify__results" id="identify-results"></div>
       <div class="form__actions">
         <span class="muted small identify__picked" id="identify-picked"></span>
+        <label class="checkbox small identify__keep" id="identify-keep-wrap" hidden><input type="checkbox" id="identify-keep" /><span data-i18n="meta.identifyKeep">Keep the current matches of the sites I don’t pick</span></label>
         <button type="button" class="btn btn--text" id="identify-close" data-i18n="common.close">Close</button>
         <button type="button" class="btn btn--primary" id="identify-apply" disabled>Use selected</button>
       </div>

@@ -1233,9 +1233,12 @@ async function handle(ctx) {
       // { matches: [{ provider, id }, …] } (several sites at once), or the older { provider, id }
       const picks = Array.isArray(body.matches) ? body.matches.slice(0, 20).map(x => ({ provider: String((x && x.provider) || ''), id: clean(x && x.id, 100) }))
         : [{ provider: String(body.provider || ''), id: clean(body.id, 100) }];
+      // replace (default): the picks replace the work's identification — the earlier matches' addresses and titles
+      // aren't used, the other sites are searched again; false: added to the current matches
+      const replace = body.replace !== false;
       // Several sites: a background task (the answer comes at once; the page follows the task)
-      if (picks.length > 1) return send(202, await metadata.identify(s.id, picks, { background: true }));
-      await metadata.identify(s.id, picks);
+      if (picks.length > 1) return send(202, await metadata.identify(s.id, picks, { background: true, replace }));
+      await metadata.identify(s.id, picks, { replace });
       return send(200, { series: store.seriesView(db.series[s.id] || s, user, { admin }) });
     }
     if (action === '' && method === 'DELETE') {

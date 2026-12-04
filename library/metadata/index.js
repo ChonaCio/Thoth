@@ -120,12 +120,15 @@ async function warmIndexes(ids, onSource) {
 // One at a time: libraries scanned side by side finish close together, and two runs reading the same sources'
 // indexes at once (still being built after a restart) could see them half-built and clear works' data
 let applyChain = Promise.resolve();
-function applyLocal(libraryId, onlySeriesId) {
-  const run = applyChain.then(() => applyLocalNow(libraryId, onlySeriesId));
+// opts.reuse: a source's index already in memory is used as it is, without going through its folder again (one
+// work's online lookup: the indexes are brought up to date by every scan, by Refresh metadata and when a source
+// changes; going through a large folder for every work looked up took minutes each)
+function applyLocal(libraryId, onlySeriesId, opts) {
+  const run = applyChain.then(() => applyLocalNow(libraryId, onlySeriesId, opts));
   applyChain = run.catch(() => {});
   return run;
 }
-async function applyLocalNow(libraryId, onlySeriesId) {
+async function applyLocalNow(libraryId, onlySeriesId, { reuse = false } = {}) {
   const t0 = Date.now();
   const lib = db.libraries[libraryId];
   if (!lib) return { works: 0, books: 0 };
@@ -134,8 +137,9 @@ async function applyLocalNow(libraryId, onlySeriesId) {
   const indexes = [];
   let parsed = 0, reused = 0;
   for (const src of sources) {
-    const index = await sourceIndex(src);
-    parsed += index.parsed; reused += index.reused;
+    const cached = reuse && indexCache.get(src.id);
+    const index = cached && cached.folder === src.folder ? cached : await sourceIndex(src);
+    if (index !== cached) { parsed += index.parsed; reused += index.reused; }
     indexes.push({ src, index });
   }
   // 2. Match in memory: the library's works and books against the indexes
@@ -304,6 +308,23 @@ function titlesFor(s) {
     if (out.length >= MAX_TITLES) break;
   }
   return out;
+}
+// Titles without repeats (the same once normalized), at most MAX_TITLES
+function uniqueTitles(list) {
+  const out = [], seen = new Set();
+  for (const t of list) {
+    const k = normTitle(t);
+    if (!k || seen.has(k)) continue;
+    seen.add(k); out.push(String(t).trim());
+    if (out.length >= MAX_TITLES) break;
+  }
+  return out;
+}
+// The work's own titles: its main title and the alternative titles of its edits, folder sources and files — not
+// the ones an earlier online match brought (Identify replacing a wrong identification)
+function ownTitles(s) {
+  const alts = [].concat((s.overrides || {}).altTitles || [], ((s.local && s.local.merged) || {}).altTitles || [], (s.meta || {}).altTitles || []);
+  return uniqueTitles([queryFor(s)].concat(alts));
 }
 // The best result of a site for a work. Each result is compared with ALL of the work's titles (the best
 // comparison counts), against the result's title and its alternative titles. The site is searched with the
@@ -683,16 +704,22 @@ async function refreshSeries(seriesId, cur, opts = {}) {
     const settings = librarySettings(lib);
     // Folder sources first (local files, instant), then the online sites
     step('folder');
-    try { await applyLocal(s.libraryId, s.id); } catch (e) { console.error('[metadata] folder sources:', e.message); }
+    const tFolder = Date.now();
+    try { await applyLocal(s.libraryId, s.id, { reuse: true }); } catch (e) { console.error('[metadata] folder sources:', e.message); }
+    if (cur) cur.timing = { folder: Date.now() - tFolder, sites: 0, covers: 0, slowest: null };
     const query = queryFor(s);
-    const titles = titlesFor(s); // the main title and the alternative titles
+    // opts.replace (Identify replacing a wrong identification): nothing of the earlier matches is used — not their
+    // alternative titles to search with, not their addresses to go straight to — only the work's own titles and
+    // what the picked entries say
+    let titles = opts.replace ? ownTitles(s) : titlesFor(s); // the main title and the alternative titles
     const year = yearHint(s);
     // Matches picked by hand (Identify; one per site, several sites possible), and the work's links that point
     // at a site's entry (from its JSON files, edits or earlier matches): those sites need no search
     const locked = lockList(s.provider && s.provider.locked);
     const linked = {};
-    for (const url of store.seriesMeta(s).links) {
-      const x = fromUrl(url);
+    for (const l of store.linksOf(s)) {
+      if (opts.replace && l.from === 'online') continue;
+      const x = fromUrl(l.url);
       if (x && !linked[x.provider]) linked[x.provider] = x.id;
     }
     const merged = {}, sources = {}, matches = [], errors = [], covers = [];
@@ -703,12 +730,15 @@ async function refreshSeries(seriesId, cur, opts = {}) {
     for (const { id: pid, enabled } of settings.providers) {
       const provider = BY_ID[pid];
       if (!provider) continue; // a folder source (applied above)
+      // A site turned off for the library isn't asked — not even for an entry picked there by hand earlier: only
+      // Identify itself (opts.locked) asks the sites picked in it, on or off
       const lock = locked.find(l => l.provider === pid);
-      if (!enabled && !lock) continue;
+      if (!enabled && !(lock && opts.locked)) continue;
       // (genres, tags and alternative titles are combined from all of them)
       if (provider.needsKey && !keys()[provider.needsKey]) { if (lock) errors.push(`${provider.name}: needs an API key (Server settings)`); continue; }
       asked.push({ pid, provider, lock, linkId: linked[pid] });
     }
+    if (cur) cur.asked = asked.map(a => a.provider.name);
     const waiting = new Set(asked.map(a => a.pid));
     const stepNow = () => { step('searching', waiting.size ? [...waiting][0] : null); if (cur) cur.waiting = [...waiting]; };
     stepNow();
@@ -719,7 +749,7 @@ async function refreshSeries(seriesId, cur, opts = {}) {
       const late = new Promise(r => { timer = setTimeout(() => { waiting.delete(pid); stepNow(); if (cur && cur.log) cur.log(`${provider.name}: no answer in ${Math.round(SITE_LIMIT_MS / 1000)} s: left out this time`); r({ error: `${pid}: no answer in ${Math.round(SITE_LIMIT_MS / 1000)} s` }); }, SITE_LIMIT_MS + 2000); });
       return Promise.race([work, late]).finally(() => clearTimeout(timer));
     };
-    const answers = await Promise.all(asked.map(({ pid, provider, lock, linkId }) => limited(pid, provider, withDeadline(SITE_LIMIT_MS, async () => {
+    const ask = ({ pid, provider, lock, linkId }) => limited(pid, provider, withDeadline(SITE_LIMIT_MS, async () => {
       const said = r => { if (cur && cur.log) cur.log(`${provider.name}: ${r} (${((Date.now() - t0) / 1000).toFixed(1)} s)`); return r; };
       try {
         let id, score = 1, via = null;
@@ -734,8 +764,25 @@ async function refreshSeries(seriesId, cur, opts = {}) {
         said(m ? `read entry ${m.id || id}` : `entry ${id} not found`);
         return m ? { m, id, score, via } : null;
       } catch (e) { said('error: ' + e.message); return { error: e.message }; }
-      finally { waiting.delete(pid); stepNow(); }
-    }))));
+      finally {
+        waiting.delete(pid); stepNow();
+        const ms = Date.now() - t0;
+        if (cur && cur.timing && (!cur.timing.slowest || ms > cur.timing.slowest.ms)) cur.timing.slowest = { name: provider.name, ms };
+      }
+    }));
+    let answers;
+    if (opts.replace && asked.some(a => a.lock) && asked.some(a => !a.lock)) {
+      // Replacing: the picked entries first; the other sites are then searched with their titles (the right
+      // work's names) before the work's own
+      const first = await Promise.all(asked.map(a => (a.lock ? ask(a) : null)));
+      const picked = first.filter(a => a && a.m).flatMap(a => [a.m.title].concat(a.m.altTitles || []));
+      titles = uniqueTitles(picked.concat(titles));
+      if (cur && cur.log && picked.length) cur.log(`searching the other sites as "${titles[0]}"` + (titles.length > 1 ? ` (and ${titles.length - 1} other title(s))` : ''));
+      const rest = await Promise.all(asked.map(a => (a.lock ? null : ask(a))));
+      answers = asked.map((a, i) => (a.lock ? first[i] : rest[i]));
+    } else answers = await Promise.all(asked.map(ask));
+    if (cur && cur.timing) cur.timing.sites = Date.now() - t0;
+    const tCovers = Date.now();
     for (let i = 0; i < asked.length; i++) {
       const { pid, lock } = asked[i], a = answers[i];
       if (!a) continue;
@@ -807,6 +854,7 @@ async function refreshSeries(seriesId, cur, opts = {}) {
     // Every matched site's cover on disk now, so the Edit dialog's choices show at once
     step('covers');
     await downloadCandidates(current).catch(() => {});
+    if (cur && cur.timing) cur.timing.covers = Date.now() - tCovers;
     status.done++;
     if (!matches.length && errors.length) status.lastError = errors[0];
     return current.provider;
@@ -859,7 +907,8 @@ function lockList(v) {
 // picks: [{ provider, id }] — the matches chosen in the Identify dialog (several sites at once are fine; one
 // per site, the last one wins). They replace earlier hand-picked matches and are kept for later refreshes.
 // One site: done right away. Several (background: true): started as a task, answered at once with { task }.
-async function identify(seriesId, picks, { background = false } = {}) {
+// replace (default): a wrong identification replaced — nothing of the earlier matches is used (see refreshSeries)
+async function identify(seriesId, picks, { background = false, replace = true } = {}) {
   const s = db.series[seriesId];
   if (!s) throw Object.assign(new Error('Series not found'), { status: 404, code: 'notFound' });
   const bySite = {};
@@ -870,7 +919,7 @@ async function identify(seriesId, picks, { background = false } = {}) {
   const list = Object.values(bySite);
   if (!list.length) throw Object.assign(new Error('Nothing picked'), { status: 400, code: 'invalid' });
   s.provider = Object.assign({}, s.provider || {}, { locked: list });
-  if (!background) return refreshSeries(seriesId, null, { after: true, locked: list });
+  if (!background) return refreshSeries(seriesId, null, { after: true, locked: list, replace });
   // Several sites: a task in the background (Processes → Tasks), so the app can be used meanwhile
   const title = store.seriesMeta(s).title;
   const cur = { seriesId, title, startedAt: new Date().toISOString(), step: 'searching', provider: null, log: null };
@@ -880,7 +929,7 @@ async function identify(seriesId, picks, { background = false } = {}) {
   for (const x of list) task.log(`${(BY_ID[x.provider] || {}).name || x.provider}: entry ${x.id}`);
   cur.log = (...a) => task.log(...a); // (each site as it answers)
   status.current.push(cur);
-  refreshSeries(seriesId, cur, { after: true, locked: list }).then(p => {
+  refreshSeries(seriesId, cur, { after: true, locked: list, replace }).then(p => {
     const matched = ((p && p.matches) || []).map(m => (BY_ID[m.provider] || {}).name || m.provider);
     for (const e of (p && p.errors) || []) task.log('error:', e);
     task.end(matched.length ? 'done' : 'failed', matched.length ? `matched on ${matched.join(', ')}` + (p.coverFile ? '; cover downloaded' : '') : 'nothing could be read from the sites picked');
@@ -963,7 +1012,7 @@ function pump() {
     const cur = { seriesId: id, title: store.seriesMeta(s).title, startedAt: new Date().toISOString(), step: 'searching', provider: null };
     status.current.push(cur);
     refreshSeries(id, cur)
-      .then(() => { if (batchTask) batchTask.log(`"${cur.title}": ` + (db.series[id] && db.series[id].provider && (db.series[id].provider.matches || []).length ? 'matched on ' + db.series[id].provider.matches.map(m => m.provider).join(', ') : 'no match')); })
+      .then(() => { if (batchTask) batchTask.log(`"${cur.title}": ` + (db.series[id] && db.series[id].provider && (db.series[id].provider.matches || []).length ? 'matched on ' + db.series[id].provider.matches.map(m => m.provider).join(', ') : 'no match') + timingNote(cur)); })
       .catch(e => { status.lastError = e.message; if (batchTask) batchTask.log(`"${cur.title}": failed - ${e.message}`); })
       .finally(() => {
         active--;
@@ -975,6 +1024,15 @@ function pump() {
   }
 }
 config.onChange(changed => { if (changed.includes('metadataConcurrency')) pump(); });
+// Where a work's lookup spent its time, for the batch's log: "(14 s: sites asked AniList, Kitsu 12 s, slowest
+// Kitsu 12 s; folder sources 0.1 s; covers 2 s)"
+function timingNote(cur) {
+  const t = cur.timing;
+  if (!t) return '';
+  const sec = ms => (ms < 10000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)) + ' s';
+  return ` (${sec(Date.now() - Date.parse(cur.startedAt))}: sites asked ${(cur.asked || []).join(', ') || 'none'} ${sec(t.sites)}` +
+    (t.slowest && (cur.asked || []).length > 1 ? `, slowest ${t.slowest.name} ${sec(t.slowest.ms)}` : '') + `; folder sources ${sec(t.folder)}; covers ${sec(t.covers)})`;
+}
 
 // Progress of the current batch (everything queued since the queue was last empty), with time left
 // estimated from the average time per work so far

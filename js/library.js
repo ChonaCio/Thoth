@@ -5048,14 +5048,24 @@
   }
 
   /* ================= IDENTIFY DIALOG ================= */
-  var identifyFor = null, identifyPicks = {};
+  var identifyFor = null, identifyPicks = {}, identifyCurrent = [];
   function openIdentify(id) {
     var d = cache.series[id];
     if (!d || !d.series) return;
     identifyFor = id;
-    // Start from the matches picked by hand before, so another site can be added to them
+    // Nothing picked yet: the picks replace what the work is matched with now (a wrong identification goes, and
+    // the sites not picked are searched again with the picked entry's titles). "Keep the current matches of the
+    // sites I don't pick" adds a site to them instead.
     identifyPicks = {};
-    ((d.series.metadata && d.series.metadata.locked) || []).forEach(function (l) { identifyPicks[l.provider] = { provider: l.provider, id: l.id, title: '' }; });
+    var md = d.series.metadata || {};
+    identifyCurrent = (md.matches || []).map(function (m) { return { provider: m.provider, id: m.id, title: m.title || '', url: m.url || '', locked: (md.locked || []).some(function (l) { return l.provider === m.provider && String(l.id) === String(m.id); }) }; });
+    var curBox = $('#identify-current');
+    curBox.innerHTML = identifyCurrent.length ? '<span class="muted small">' + esc(t('meta.identifyNow')) + '</span> ' + identifyCurrent.map(function (m) {
+      return '<span class="chip">' + esc(providerName(m.provider)) + ': ' + (m.url ? '<a href="' + esc(m.url) + '" target="_blank" rel="noopener noreferrer">' + esc(m.title || m.id) + '</a>' : esc(m.title || m.id)) + '</span>';
+    }).join(' ') : '';
+    curBox.hidden = !identifyCurrent.length;
+    $('#identify-keep').checked = false;
+    $('#identify-keep-wrap').hidden = !identifyCurrent.length;
     var lib = (A().state.libraries || []).filter(function (l) { return l.id === d.series.libraryId; })[0];
     loadProviders().then(function (all) {
       // Identify searches online sites: the ones enabled for this work's library are ticked; any can be added
@@ -5764,10 +5774,14 @@
     $('#identify-apply').addEventListener('click', function () {
       var picks = Object.keys(identifyPicks).map(function (k) { return { provider: identifyPicks[k].provider, id: identifyPicks[k].id }; });
       if (!picks.length) return;
+      // Keep: the current matches of the sites not picked are kept as picks too (adding a site); else the picks
+      // replace the work's identification
+      var keep = $('#identify-keep').checked;
+      if (keep) identifyCurrent.forEach(function (m) { if (!identifyPicks[m.provider]) picks.push({ provider: m.provider, id: m.id }); });
       var btn = $('#identify-apply');
       btn.disabled = true;
       btn.innerHTML = '<span class="spinner spinner--sm"></span>';
-      api('POST', '/api/series/' + identifyFor + '/metadata/identify', { matches: picks }).then(function (r) {
+      api('POST', '/api/series/' + identifyFor + '/metadata/identify', { matches: picks, replace: !keep }).then(function (r) {
         $('#identify-dialog').close();
         if (r && r.task) {
           // Several sites: it runs in the background as a task; the work's page is refreshed when it ends

@@ -436,6 +436,8 @@ function seriesBase(s, admin) {
       matched: (s.provider.matches || []).length > 0,
       // Matches chosen by hand (Identify), one per site: [{ provider, id }]
       locked: s.provider.locked ? [].concat(s.provider.locked) : null,
+      // What it's matched with on each site (the Identify dialog shows them, to be replaced): [{ provider, id, title, url }]
+      matches: admin ? (s.provider.matches || []).map(m => ({ provider: m.provider, id: m.id, title: m.title || '', url: m.url || '' })) : undefined,
       cover: Boolean(s.provider.coverFile), coverProvider: s.provider.coverFile ? s.provider.coverProvider || null : null, errors: admin ? s.provider.errors || [] : undefined
     } : null,
     // Folder sources that gave this work data ({ id, name } each), and whether one gave its cover
@@ -477,7 +479,7 @@ module.exports = {
   titleKey, workOwnerId,
   DATA_DIR, db, progress, saveLibrary, saveProgress, flushAll, reindex, dataSig, touch, generation: () => version, progressVersion: () => progressVer,
   booksOf: seriesId => booksBySeries.get(seriesId) || [],
-  newId, stableId, collator, seriesMeta, bookMeta, compareBooks, EDITIONS, splitEdition,
+  newId, stableId, collator, seriesMeta, linksOf, bookMeta, compareBooks, EDITIONS, splitEdition,
   userKey, canAccessLibrary, accessibleLibraries, progressOf, setProgress, clearProgress, removeUser,
   bookView, seriesView, seriesBaseView, seriesCounts, coverFromMetadata, metadataCover, libraryDefaults, BOOK_LAYOUTS, DIRECTIONS, SORTS, BOOK_ORDERS
 };
