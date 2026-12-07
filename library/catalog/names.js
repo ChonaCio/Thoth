@@ -79,9 +79,15 @@ function editDistance(a, b, max) {
   return prev[b.length];
 }
 // Two names a typo apart (10+ characters: 1 letter; 18+: 2), never when their numbers differ ("… 2" / "… 3")
+// (a name's numbers, kept: a name is compared with many others)
+const digitsMemo = new Map();
+const digits = s => {
+  let d = digitsMemo.get(s);
+  if (d === undefined) { if (digitsMemo.size > 200000) digitsMemo.clear(); d = (s.match(/\d+/g) || []).join(','); digitsMemo.set(s, d); }
+  return d;
+};
 function nearNames(a, b) {
   if (a === b || a.length < 10 || b.length < 10) return false;
-  const digits = s => (s.match(/\d+/g) || []).join(',');
   if (digits(a) !== digits(b)) return false;
   const max = Math.min(a.length, b.length) >= 18 ? 2 : 1;
   return editDistance(a, b, max) <= max;

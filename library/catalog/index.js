@@ -34,6 +34,12 @@ const IDLE_MS = Math.max(0, Number(process.env.THOTH_WORKER_IDLE_MS) || 10000);
 const SCHEDULES = { manual: 0, daily: 86400000, weekly: 7 * 86400000 };
 const sourceDir = id => path.join(DIR, id);
 const err = (status, code) => Object.assign(new Error(code), { status, code });
+// The catalog's own changes (sources, merges, settings: saved with the library) are counted apart: the catalog's
+// works are worked out again for those, not for every save of the library. changed(): data replaced from outside
+// (a backup restored).
+let catGen = 0;
+function saveCatalog() { catGen++; store.saveLibrary(); }
+function changed() { catGen++; loaded.clear(); catalogVersion++; }
 
 /* ---------------- sources ---------------- */
 // Settings from a form/API body (validated); `current` when editing
@@ -200,7 +206,7 @@ async function createSource(body) {
   s.created = new Date().toISOString();
   s.enabled = true;
   db.catalogSources[s.id] = s;
-  store.saveLibrary();
+  saveCatalog();
   return sourceView(s);
 }
 function updateSource(id, body) {
@@ -209,7 +215,7 @@ function updateSource(id, body) {
   const s = parseSource(body, cur);
   s.updated = new Date().toISOString();
   db.catalogSources[id] = s;
-  store.saveLibrary();
+  saveCatalog();
   return sourceView(s);
 }
 function removeSource(id) {
@@ -233,7 +239,7 @@ function removeSource(id) {
     if (g.keys.length < 2) delete db.catalogMerges.groups[gid];
   }
   if (db.catalogMerges.apart) db.catalogMerges.apart = db.catalogMerges.apart.filter(p => !p.split('|').some(k => k.startsWith(id + ':')));
-  store.saveLibrary();
+  saveCatalog();
   fs.rmSync(sourceDir(id), { recursive: true, force: true });
   loaded.delete(id);
   catalogVersion++;
@@ -274,7 +280,7 @@ function clearCatalog({ sources = null, keepMerges = false, crawl: recrawl = fal
       db.catalogMerges.dismissed = (db.catalogMerges.dismissed || []).filter(d => !String(d).split(',').some(ours));
     }
   }
-  store.saveLibrary();
+  saveCatalog();
   // (every source: the thumbnails cache emptied too — its memory, what it was fetching ahead, its folder; the works'
   // kept covers stay in data/catalog-covers/, used again when the crawl brings the works back)
   if (whole) { fs.rmSync(COVER_DIR, { recursive: true, force: true }); thumbs.call('clear', { disk: true }).catch(() => {}); }
@@ -427,7 +433,7 @@ function adoptDetected(id) {
   if (s.detected && s.detected.at === d.at) return;
   s.detected = { at: d.at, notes: d.notes || [], blocked: Boolean(d.blocked), error: d.error || null, found: d.found || null };
   if (d.settings) for (const k of ['type', 'baseUrl', 'listing', 'sitemaps', 'workPattern', 'chapterPattern', 'listPath', 'iconUrl']) if (d.settings[k] != null && d.settings[k] !== '') s[k] = d.settings[k];
-  store.saveLibrary();
+  saveCatalog();
 }
 function stopCrawl(sourceId) {
   const i = queue.findIndex(j => j.sourceId === sourceId);
@@ -592,11 +598,22 @@ function checkSchedule() {
 
 /* ---------------- reading the catalog ---------------- */
 let catalogVersion = 0;
-const loaded = new Map(); // sourceId → { mtime, list }
+const loaded = new Map(); // sourceId → { mtime, size, at (when it was read), list }
+// A source being crawled has its file written every 30 s: read again at most this often meanwhile (reading it and
+// working out the catalog again holds up every other request for a moment, longer the bigger the catalog). Its
+// last write, when the crawl ends, is read at once.
+const reloadMs = () => (process.env.THOTH_CATALOG_RELOAD_MS != null ? Number(process.env.THOTH_CATALOG_RELOAD_MS) : 120000);
+// The source's file as the catalog uses it now: { mtime, size } of the file on disk, or of what was read while a
+// crawl's newer writes wait (`held`)
+function fileStamp(id) {
+  const st = fs.statSync(cstore.worksFile(sourceDir(id)), { throwIfNoEntry: false });
+  const mtime = st ? st.mtimeMs : 0, size = st ? st.size : 0;
+  const c = loaded.get(id);
+  if (c && c.mtime !== mtime && c.mtime && Date.now() - c.at < reloadMs() && liveCrawl(id)) return { mtime: c.mtime, size: c.size, held: true };
+  return { mtime, size, st };
+}
 function sourceWorks(id) {
-  const file = cstore.worksFile(sourceDir(id));
-  const st = fs.statSync(file, { throwIfNoEntry: false });
-  const mtime = st ? st.mtimeMs : 0;
+  const stamp = fileStamp(id), st = stamp.st, mtime = stamp.mtime;
   const c = loaded.get(id);
   if (c && c.mtime === mtime) return c.list;
   const data = st ? cstore.readWorks(sourceDir(id)) : { works: {} };
@@ -629,7 +646,7 @@ function sourceWorks(id) {
     return Object.assign(w, { key, sourceId: id, rawTitle: w.rawTitle || w.title, title: p.title, editions: Array.isArray(set) ? set : p.editions, titleEditions: p.editions, editionSet: Array.isArray(set),
       rawAltTitles: w.rawAltTitles || w.altTitles || [], altTitles: alt });
   });
-  loaded.set(id, { mtime, list, byKey: null });
+  loaded.set(id, { mtime, size: stamp.size, at: Date.now(), list, byKey: null });
   catalogVersion++; worksGen++;
   return list;
 }
@@ -662,11 +679,15 @@ const worksVersion = () => worksGen + ':' + Object.keys(db.catalogSources).join(
 // generation (merges, sources, title clean-up, blacklists: all saved with saveLibrary) and each source's crawled
 // file as it is on disk now (a crawl writes it with its chapters every 30 s and at the end). Not catalogVersion:
 // that one moves when a file is merely loaded, which would make the first answer after a load never count.
+// The library's part: its whole-library saves and reindexes (settings, merges, scans: store.baseGeneration) and what
+// the catalog shows of it (libraryIndex().sig: which works it has, their titles) — not every save of one work (a
+// metadata lookup saving each work it looked up, someone's edit), which used to make every catalog answer be
+// worked out again while anything was being saved.
 function dataVersion() {
-  const parts = [store.generation()];
+  const parts = [store.baseGeneration() + '/' + libraryIndex().sig];
   for (const id of Object.keys(db.catalogSources)) {
-    const st = fs.statSync(cstore.worksFile(sourceDir(id)), { throwIfNoEntry: false });
-    parts.push(id + '@' + (st ? st.mtimeMs + '/' + st.size : 0));
+    const st = fileStamp(id);
+    parts.push(id + '@' + (st.mtime ? st.mtime + '/' + st.size : 0));
   }
   return parts.join(':');
 }
@@ -681,7 +702,7 @@ function titleCleanup() {
 function setTitleCleanup(list) {
   const remove = [...new Set((Array.isArray(list) ? list : String(list || '').split(/\r?\n/)).map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 100)).filter(x => x.length >= 2))].slice(0, 200);
   db.catalogSettings.titleRemove = remove;
-  store.saveLibrary();
+  saveCatalog();
   loaded.clear(); catalogVersion++; // (titles worked out again)
   let merged = 0;
   try { merged = autoMerge(); } catch (e) { console.error('[catalog] automatic merge:', e.message); }
@@ -708,7 +729,7 @@ function setEdition(key, editions, source = null) {
   const list = EDITION_ORDER.filter(e => given.includes(e));
   const map = db.catalogSettings.editions || (db.catalogSettings.editions = {});
   for (const s of it.sources) { if (auto) delete map[s.key]; else map[s.key] = list; }
-  store.saveLibrary();
+  saveCatalog();
   loaded.clear(); catalogVersion++; // (titles and versions worked out again)
   catalogItems();
   const now = itemsMemo.byKey.get(it.sources[0].key);
@@ -739,16 +760,48 @@ function libraryIndex() {
   if (libIndexMemo.ver === ver) return libIndexMemo.idx;
   const byTitle = new Map(), byLink = new Map(), bySite = new Map();
   const unmatched = new Map(); // a site's work key → the library works said not to be it (catalogUnmatched)
+  // sig: a fingerprint of everything here and of the works' titles as shown — the same after a save that changed
+  // nothing the catalog shows (a work's summary, a rating), so the catalog's matches and answers are kept
+  const h = crypto.createHash('sha1');
   for (const s of Object.values(db.series)) {
     if (s.hidden) continue;
     for (const k of s.catalogUnmatched || []) { if (!unmatched.has(k)) unmatched.set(k, new Set()); unmatched.get(k).add(s.id); }
-    const m = store.seriesMeta(s);
-    for (const t of [m.title, s.name].concat(m.altTitles || [])) { const k = normTitle(t); if (k && k.length > 1 && !byTitle.has(k)) byTitle.set(k, s.id); }
-    for (const u of m.links || []) { byLink.set(String(u).replace(/\/+$/, '').toLowerCase(), s.id); const x = fromUrl(u); if (x) bySite.set(x.provider + ':' + x.id, s.id); }
-    for (const x of (s.provider && s.provider.matches) || []) bySite.set(x.provider + ':' + x.id, s.id);
+    const k = seriesKeysOf(s);
+    h.update(k.sig);
+    for (const t of k.titles) if (!byTitle.has(t)) { byTitle.set(t, s.id); h.update('t' + t + '\0'); }
+    for (const [u, x] of k.links) { byLink.set(u, s.id); if (x) bySite.set(x, s.id); }
+    for (const x of k.matches) bySite.set(x, s.id);
   }
-  libIndexMemo = { ver, idx: { byTitle, byLink, bySite, unmatched } };
+  libIndexMemo = { ver, idx: { byTitle, byLink, bySite, unmatched, sig: h.digest('hex').slice(0, 16) } };
   return libIndexMemo.idx;
+}
+// A library work's part of the index, kept while its metadata is the same object (store.seriesMeta is memoized
+// until the work changes): titles normalized, links, metadata-site matches, and its part of the fingerprint
+const seriesKeys = new WeakMap();
+function seriesKeysOf(s) {
+  const m = store.seriesMeta(s), matches = (s.provider && s.provider.matches) || [];
+  let k = seriesKeys.get(m);
+  if (!k || k.matchList !== matches || k.unmatched !== s.catalogUnmatched || k.name !== s.name) {
+    const titles = [...new Set([m.title, s.name].concat(m.altTitles || []).map(t => normTitle(t)).filter(t => t && t.length > 1))];
+    const links = (m.links || []).map(u => { const x = fromUrl(u); return [String(u).replace(/\/+$/, '').toLowerCase(), x ? x.provider + ':' + x.id : null]; });
+    const ids = matches.map(x => x.provider + ':' + x.id);
+    k = { titles, links, matches: ids, matchList: matches, unmatched: s.catalogUnmatched, name: s.name,
+      sig: [s.id, m.title, (s.catalogUnmatched || []).join(','), links.map(l => l[0]).join(' '), ids.join(' ')].join('\0') + '\n' };
+    seriesKeys.set(m, k);
+  }
+  return k;
+}
+// What a site's work is matched by (its site ids and address, its titles normalized): worked out once per work read
+const matchKeys = new WeakMap();
+function matchKeysOf(w) {
+  let k = matchKeys.get(w);
+  if (!k) {
+    const u = fromUrl(w.url || '');
+    k = { ids: siteIds(w).concat(u ? [u.provider + ':' + u.id] : []), link: String(w.url || '').replace(/\/+$/, '').toLowerCase(),
+      titles: [w.title].concat(w.altTitles || []).map(t => normTitle(t)).filter(Boolean) };
+    matchKeys.set(w, k);
+  }
+  return k;
 }
 // (a library work an administrator said isn't this site's work — "Not this work" — is never its match: the next
 // way of matching is tried instead)
@@ -756,12 +809,11 @@ function libraryMatch(w) {
   const idx = libraryIndex();
   const no = idx.unmatched.get(w.key);
   const okId = id => (id && !(no && no.has(id)) ? id : null);
-  const ids = siteIds(w).concat(fromUrl(w.url || '') ? [(x => x.provider + ':' + x.id)(fromUrl(w.url))] : []);
-  for (const x of ids) { const id = okId(idx.bySite.get(x)); if (id) return { seriesId: id, by: 'link' }; }
-  const link = String(w.url || '').replace(/\/+$/, '').toLowerCase();
-  const byLink = link && okId(idx.byLink.get(link));
+  const k = matchKeysOf(w);
+  for (const x of k.ids) { const id = okId(idx.bySite.get(x)); if (id) return { seriesId: id, by: 'link' }; }
+  const byLink = k.link && okId(idx.byLink.get(k.link));
   if (byLink) return { seriesId: byLink, by: 'link' };
-  for (const t of [w.title].concat(w.altTitles || [])) { const k = normTitle(t); const id = k && okId(idx.byTitle.get(k)); if (id) return { seriesId: id, by: 'title' }; }
+  for (const t of k.titles) { const id = okId(idx.byTitle.get(t)); if (id) return { seriesId: id, by: 'title' }; }
   return null;
 }
 // "Not this work": the catalog work (key: any of its keys) is no longer matched with the library work seriesId —
@@ -800,13 +852,13 @@ function unmatchedOf(s) {
 
 // The other way round: the catalog works matched with these library works (a library work's page links to them).
 // ids: the work and its versions' series ids. → [{ key, title, by, sources, chapters }]
-let bySeriesMemo = { items: null, map: null };
+let bySeriesMemo = { items: null, lib: null, map: null };
 function worksForSeries(ids) {
   const items = catalogItems();
-  if (bySeriesMemo.items !== items) {
+  if (bySeriesMemo.items !== items || bySeriesMemo.lib !== itemsMemo.lib) {
     const map = new Map();
     for (const it of items) if (it.inLibrary) { if (!map.has(it.inLibrary.seriesId)) map.set(it.inLibrary.seriesId, []); map.get(it.inLibrary.seriesId).push(it); }
-    bySeriesMemo = { items, map };
+    bySeriesMemo = { items, lib: itemsMemo.lib, map };
   }
   const seen = new Set(), out = [];
   for (const id of ids) for (const it of bySeriesMemo.map.get(id) || []) {
@@ -823,11 +875,29 @@ let itemsMemo = { ver: null, items: null };
 // A version's key: 'base', 'colored', 'raw+uncensored'…; its rank (Regular first, then as the library orders them)
 const editionKey = list => (list && list.length ? list.slice().sort((a, b) => EDITION_ORDER.indexOf(a) - EDITION_ORDER.indexOf(b)).join('+') : 'base');
 const editionRank = key => (key === 'base' ? 0 : key.includes('+') ? 10 + key.split('+').length : 1 + EDITION_ORDER.indexOf(key));
+// Built again only when the catalog itself changed (a source's works read again, merges, settings: saveCatalog) —
+// not when the library is saved. Which works the library has (`inLibrary`) is worked out apart
+// (applyLibrary), again only when the library's matching part changed: a quick pass over the works.
 function catalogItems() {
-  const ver = catalogVersion + ':' + store.generation() + ':' + Object.keys(db.catalogSources).join(',') + ':' + JSON.stringify(Object.values(db.catalogSources).map(x => x.blacklist || 0)) + ':' + JSON.stringify(Object.keys(db.catalogMerges.groups).length) + ':' + catalogVersion;
-  const works = allWorks();
-  const v2 = ver + ':' + works.length + ':' + catalogVersion;
-  if (itemsMemo.ver === v2) return itemsMemo.items;
+  const works = allWorks(); // (first: reading a changed source moves catalogVersion)
+  const ver = catalogVersion + ':' + catGen + ':' + Object.keys(db.catalogSources).join(',') + ':' + JSON.stringify(Object.values(db.catalogSources).map(x => x.blacklist || 0)) + ':' + Object.keys(db.catalogMerges.groups).length + ':' + works.length;
+  if (itemsMemo.ver !== ver) buildItems(works, ver);
+  const lib = libraryIndex().sig;
+  if (itemsMemo.lib !== lib) { applyLibrary(itemsMemo); itemsMemo.lib = lib; }
+  return itemsMemo.items;
+}
+// Which library work each entry is (null: none), for every entry kept (works, their versions and parts); a work
+// listed is in the library when any of its versions is
+function applyLibrary(memo) {
+  const all = new Set(memo.byKey.values());
+  for (const x of memo.items) all.add(x);
+  for (const x of all) {
+    const lib = (x._members || []).map(libraryMatch).find(Boolean) || null;
+    x.inLibrary = lib ? { seriesId: lib.seriesId, by: lib.by, title: db.series[lib.seriesId] ? store.seriesMeta(db.series[lib.seriesId]).title : '' } : null;
+  }
+  for (const main of memo.items) if (!main.inLibrary && main._group) main.inLibrary = (main._group.find(u => u.inLibrary) || {}).inLibrary || null;
+}
+function buildItems(works, ver) {
   hiddenBySource.clear();
   const units = unitItems(works);
   // Versions: units with the same clean title and different versions are one work (like a library's "Work" and
@@ -878,13 +948,12 @@ function catalogItems() {
       main._text = null;
       main._allTitles = [...new Set(list.flatMap(u => [u.title].concat(u._titles || u.altTitles)))];
       main._allSources = [...new Set(list.flatMap(u => u.sources.map(x => x.sourceId)))];
-      main.inLibrary = main.inLibrary || (list.find(u => u.inLibrary) || {}).inLibrary || null;
+      main._group = list; // (its versions: in the library when any of them is — applyLibrary)
       items.push(main);
     }
     for (const u of group) for (const x of u.sources) byKey.set(x.key, u);
   }
-  itemsMemo = { ver: v2, items, byKey };
-  return items;
+  itemsMemo = { ver, items, byKey, lib: null };
 }
 // One entry per work of one version: a merged group (the same work on several sites) or a single work
 function unitItems(works) {
@@ -951,7 +1020,6 @@ function allowed(members) {
   });
 }
 function makeItem(primary, members, groupId) {
-  const lib = members.map(libraryMatch).find(Boolean) || null;
   // The title shown: for works merged by hand, the main work's (the title the administrator saw for the one they
   // chose, kept with the merge; merges from before that: the main work's own title, as it was listed alone).
   // Otherwise English first (the main entry's, another source's, or one of the other titles)
@@ -971,7 +1039,7 @@ function makeItem(primary, members, groupId) {
       edition: editionKey(m.editions), titleEdition: editionKey(m.titleEditions), editionSet: Boolean(m.editionSet), chapters: m.chapterCount || 0, premium: m.premiumChapters || 0, lastChapter: m.lastChapter || null, partial: Boolean(m.partial) })),
     chapters: Math.max(0, ...members.map(m => m.chapterCount || 0)), lastChapter: members.map(m => m.lastChapter).filter(Boolean).sort((a, b) => parseFloat(b) - parseFloat(a))[0] || null,
     updatedAt: members.map(m => m.lastChapterAt || m.detailAt || m.addedAt || '').sort().pop() || null,
-    inLibrary: lib ? { seriesId: lib.seriesId, by: lib.by, title: db.series[lib.seriesId] ? store.seriesMeta(db.series[lib.seriesId]).title : '' } : null,
+    inLibrary: null, // (applyLibrary)
     _text: null, _members: members
   };
 }
@@ -1031,7 +1099,7 @@ function list(q) {
   const offset = Math.max(0, Number(q.offset) || 0), limit = Math.min(200, Math.max(1, Number(q.limit) || 60));
   return { total: items.length, offset, items: items.slice(offset, offset + limit).map(publicItem) };
 }
-const publicItem = it => { const o = Object.assign({}, it); delete o._parts; delete o._part; delete o._members; delete o._view; delete o._text; delete o._loose; delete o._titles; delete o._allTitles; delete o._allSources; return o; };
+const publicItem = it => { const o = Object.assign({}, it); delete o._parts; delete o._part; delete o._members; delete o._group; delete o._view; delete o._text; delete o._loose; delete o._titles; delete o._allTitles; delete o._allSources; return o; };
 const countBy = (items, fn) => { const m = new Map(); for (const it of items) { const v = fn(it); if (v) m.set(v, (m.get(v) || 0) + 1); } return [...m].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count); };
 // The filtered list as a file: CSV (one link column per source) or JSON (everything, with each source's latest chapter)
 function exportList(q, format) {
@@ -1178,18 +1246,28 @@ function coverMatches(works) {
   return near;
 }
 const coverNear = (a, b) => { const s = coverMemo.near.get(a.key); return Boolean(s && s.has(b.key)); };
+// What a site's work is compared by (each title's keys, its name key, site ids, people): worked out once per work
+// read, not again for every pair it's in
+const pairKeys = new WeakMap();
+function pairKeysOf(w) {
+  let k = pairKeys.get(w);
+  if (!k) {
+    const titles = [w.title].concat(w.altTitles || []).map(t => [t, names.matchKeys(t).filter(x => x.length > 2)]);
+    k = { titles, main: new Set(titles[0][1]), alt: new Set(titles.slice(1).flatMap(t => t[1])), name: names.nameKey(w.title), ids: siteIds(w),
+      people: new Set((w.authors || []).map(personKey).filter(Boolean)) };
+    pairKeys.set(w, k);
+  }
+  return k;
+}
 function pairCertainty(a, b) {
-  if (siteIds(a).some(id => siteIds(b).includes(id))) return 99;
-  const keys = t => names.matchKeys(t).filter(k => k.length > 2);
-  const mainA = new Set(keys(a.title)), mainB = new Set(keys(b.title));
-  const altA = new Set((a.altTitles || []).flatMap(keys)), altB = new Set((b.altTitles || []).flatMap(keys));
-  const some = (set, other) => [...set].some(k => other.has(k));
-  let s = some(mainA, mainB) ? 80 : some(mainA, altB) || some(mainB, altA) ? 72 : some(altA, altB) ? 60
-    : names.nearNames(names.nameKey(a.title), names.nameKey(b.title)) ? 55 : 35;
+  const ka = pairKeysOf(a), kb = pairKeysOf(b);
+  if (ka.ids.some(id => kb.ids.includes(id))) return 99;
+  const some = (set, other) => { for (const k of set) if (other.has(k)) return true; return false; };
+  let s = some(ka.main, kb.main) ? 80 : some(ka.main, kb.alt) || some(kb.main, ka.alt) ? 72 : some(ka.alt, kb.alt) ? 60
+    : names.nearNames(ka.name, kb.name) ? 55 : 35;
   // (the same cover: as strong as a title in common; with a title tie too, stronger)
   if (coverNear(a, b)) s = Math.max(s, 70) + (s >= 55 ? 10 : 0);
-  const pa = new Set((a.authors || []).map(personKey).filter(Boolean)), pb = (b.authors || []).map(personKey).filter(Boolean);
-  if (pa.size && pb.length) s += pb.some(k => pa.has(k)) ? 15 : -15;
+  if (ka.people.size && kb.people.size) s += some(kb.people, ka.people) ? 15 : -15;
   if (a.type && b.type && a.type !== b.type) s -= 25;
   if (a.year && b.year) s += Math.abs(a.year - b.year) <= 1 ? 5 : -15;
   return Math.max(1, Math.min(98, s));
@@ -1214,13 +1292,14 @@ function suggestionGroups() {
   const keys = new Map();
   const add = (reason, key, wkey, detail) => { const k = reason + '\0' + key; if (!keys.has(k)) keys.set(k, { keys: [], detail }); const e = keys.get(k); if (!e.keys.includes(wkey)) e.keys.push(wkey); };
   for (const w of works) {
-    for (const id of siteIds(w)) add('link', id, w.key, { url: w.url });
-    for (const t of [w.title].concat(w.altTitles || [])) for (const n of names.matchKeys(t)) if (n.length > 2) add('title', n + '|' + editionKey(w.editions), w.key, { title: t });
+    const pk = pairKeysOf(w), ed = editionKey(w.editions);
+    for (const id of pk.ids) add('link', id, w.key, { url: w.url });
+    for (const [t, ks] of pk.titles) for (const n of ks) add('title', n + '|' + ed, w.key, { title: t });
   }
   // Near-identical main titles (a typo or a letter apart), compared within buckets of the same start or end
   const near = new Map();
   for (const w of works) {
-    const k = names.nameKey(w.title);
+    const k = pairKeysOf(w).name;
     if (k.length < 10) continue;
     for (const b of ['^' + k.slice(0, 5), '$' + k.slice(-5)]) { if (!near.has(b)) near.set(b, []); near.get(b).push([k, w]); }
   }
@@ -1326,7 +1405,7 @@ function merge(keys, primary, { auto = null, title = null } = {}) {
   if (shown && !auto) groups[id].title = shown;
   // Merged by hand: works that were separated before may be merged again
   if (!auto && db.catalogMerges.apart) { const ks = [...merged]; db.catalogMerges.apart = db.catalogMerges.apart.filter(p => { const [a, b] = p.split('|'); return !(ks.includes(a) && ks.includes(b)); }); }
-  store.saveLibrary();
+  saveCatalog();
   catalogVersion++;
   return { groupId: id, keys: groups[id].keys };
 }
@@ -1345,7 +1424,7 @@ function mergePlan(merges) {
     const s = apartSet();
     for (let i = 0; i < plan.length; i++) for (let j = i + 1; j < plan.length; j++) for (const a of plan[i].keys) for (const b of plan[j].keys) s.add(pairKey(a, b));
     db.catalogMerges.apart = [...s].slice(-20000);
-    store.saveLibrary();
+    saveCatalog();
     catalogVersion++;
   }
   return { groups };
@@ -1356,7 +1435,7 @@ function unmerge(groupId) {
   if (!g) throw err(404, 'notFound');
   keepApart(g.keys);
   delete db.catalogMerges.groups[groupId];
-  store.saveLibrary();
+  saveCatalog();
   catalogVersion++;
 }
 function splitOff(groupId, key) {
@@ -1368,7 +1447,7 @@ function splitOff(groupId, key) {
   db.catalogMerges.apart = [...s].slice(-20000);
   if (rest.length < 2) delete db.catalogMerges.groups[groupId];
   else { g.keys = rest; if (g.primary === key) { g.primary = rest[0]; delete g.title; } } // (its title went with it)
-  store.saveLibrary();
+  saveCatalog();
   catalogVersion++;
   return { groupId: rest.length < 2 ? null : groupId, keys: rest };
 }
@@ -1482,17 +1561,17 @@ function undoApart(pair) {
   const before = (db.catalogMerges.apart || []).length;
   db.catalogMerges.apart = (db.catalogMerges.apart || []).filter(p => p !== pair);
   if (db.catalogMerges.apart.length === before) throw err(404, 'notFound');
-  store.saveLibrary(); catalogVersion++;
+  saveCatalog(); catalogVersion++;
 }
 function undoDismiss(key) {
   const before = (db.catalogMerges.dismissed || []).length;
   db.catalogMerges.dismissed = (db.catalogMerges.dismissed || []).filter(k => k !== key);
   if (db.catalogMerges.dismissed.length === before) throw err(404, 'notFound');
-  store.saveLibrary(); catalogVersion++;
+  saveCatalog(); catalogVersion++;
 }
 function dismiss(key) {
   db.catalogMerges.dismissed = [...new Set((db.catalogMerges.dismissed || []).concat(String(key)))].slice(-5000);
-  store.saveLibrary();
+  saveCatalog();
 }
 
 /* ---------------- comparing a chapter (merge suggestions) ---------------- */
@@ -1652,7 +1731,7 @@ async function compareOne(key) {
     const done = merge(keys, g ? g.primary : keys[0], { auto: { reason: 'chapter', detail: { title: c.title, chapter: c.n } } }).keys;
     merged.push(...done);
     log(`merged: "${c.title}" on ${keys.map(k => (db.catalogSources[(workByKey(k) || {}).sourceId] || {}).name || k).join(', ')} (same pages in chapter ${c.n})`);
-  }  if (!merged.length) { store.saveLibrary(); catalogVersion++; }
+  }  if (!merged.length) { saveCatalog(); catalogVersion++; }
   return { results, merged: merged.length ? [...new Set(merged)] : null };
 }
 
@@ -1682,7 +1761,7 @@ async function sourceIcon(id) {
   if (!s.iconUrl) {
     // Not known yet: the icon the site's home page declares (often not at /favicon.ico), remembered
     s.iconUrl = await declaredIcon(s.type === 'webtoons' ? site + '/en/' : site + '/').catch(() => null) || site + '/favicon.ico';
-    store.saveLibrary();
+    saveCatalog();
   }
   return cachedImage(s.iconUrl, site);
 }
@@ -1742,4 +1821,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, worksForSeries, unmatchLibrary, unmatchedOf, pumpCrawls };
+  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, worksForSeries, unmatchLibrary, unmatchedOf, pumpCrawls, changed };

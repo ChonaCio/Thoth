@@ -594,7 +594,7 @@ function renamedFiles(moves) {
 // Catalog work key → the jobs it's in ([{ id, name }]), for the catalog's marks; built once per data version
 let jobIndexMemo = { ver: null, map: null };
 function jobIndex() {
-  const ver = store.generation() + '|' + catalog.dataVersion();
+  const ver = catalog.dataVersion(); // (jobs are saved with the whole library: part of it)
   if (jobIndexMemo.ver === ver) return jobIndexMemo.map;
   const map = new Map();
   for (const j of Object.values(db.downloadJobs)) {

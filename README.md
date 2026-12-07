@@ -423,6 +423,14 @@ saved and what it took back. (`THOTH_CACHE_SNAPSHOTS=0` turns snapshots off.)
   covers saved on disk while crawling); browsers keep them for a week.
 - *Search*: an index of the library and of the catalog (Search).
 
+**Many users and tabs at once:** saving one work (a metadata lookup, an edit) or someone's reading progress doesn't
+make the catalog be worked out again: its cached answers stay valid unless what it shows of the library changed
+(which works the library has, their titles). With 60,000 catalog works, 3,000 library works, 8 tabs opening work
+pages and saves going on, a work page answers in about 25 ms (it used to take several seconds, growing to minutes
+with bigger catalogs). While a site is being crawled, its newly found works are taken into the catalog every 2
+minutes (`THOTH_CATALOG_RELOAD_MS`) and at once when the crawl ends. Tabs in the background stop checking for
+progress (scans, crawls, downloads, tasks) until they're shown again.
+
 ## Run in a container (recommended for headless servers)
 
 Needs Docker with the Compose plugin. Docker restarts the container on server boot

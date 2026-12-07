@@ -34,6 +34,7 @@ const SUITES = {
   downloads: { file: 'test-downloads.js', quick: true }, // download jobs: chapters from fake sites into a library as CBZ, broken/premium copies, best quality
   render: { file: 'test-render.js', quick: true },
   crawlrules: { file: 'test-crawl-rules.js', quick: true }, // catalog rules: title keys, page charsets, robots.txt errors, 429 slow-down, metadata links     // pages built in a headless browser: the address guard; building (skipped without Chrome/Edge/Chromium)
+  concurrency: { file: 'test-concurrency.js', quick: true }, // big library and catalog: saves don't rebuild the catalog, matches still follow, many tabs at once stay quick
   processes: { file: 'test-processes.js' },           // scan pool, server settings, restarts (slow, big temp files)
   metadata: { file: 'test-metadata.js' },              // online metadata end to end (network)
   providers: { file: 'test-providers-live.js' },       // each metadata site answers (network)

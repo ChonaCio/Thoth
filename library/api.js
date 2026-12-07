@@ -781,7 +781,7 @@ async function handle(ctx) {
       }
       s.overrides = o;
       s.updated = new Date().toISOString();
-      store.saveLibrary();
+      store.saveLibrary({ series: s }); // (only this work changed: what's built from every work is kept)
       return send(200, { series: store.seriesView(s, user, { admin }) });
     }
   }

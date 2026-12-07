@@ -46,7 +46,7 @@
     return Promise.all([api('GET', '/api/downloads/jobs'), loadSources()]).then(function (r) { st.list = r[0]; st.error = null; }, function (e) { st.error = e; }).then(function () {
       if (!onPage() || A().parseRoute().param) return;
       rerender();
-      if (st.list && st.list.jobs.some(function (j) { return j.run; })) st.poll = setTimeout(loadList, 2000);
+      if (st.list && st.list.jobs.some(function (j) { return j.run; })) st.poll = Store.later(loadList, 2000);
     });
   }
   function runLine(j) {

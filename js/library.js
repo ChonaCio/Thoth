@@ -1279,7 +1279,7 @@
           cache.manage = { libraries: r[0].libraries, settings: r[1] };
           var scanning = r[0].libraries.some(function (l) { return l.scanning; });
           // Keep the page live while a scan runs; refresh the sidebar counts when it ends
-          if (scanning) pollTimer = setTimeout(function () { if (location.hash === route.hash) manage.enter(route); }, 1500);
+          if (scanning) pollTimer = Store.later(function () { if (location.hash === route.hash) manage.enter(route); }, 1500);
           if (wasScanning && !scanning) { A().refreshLibraries(); invalidate(); }
         }, function (e) { cache.manage = { error: e }; throw e; });
       });
@@ -1328,8 +1328,8 @@
         return;
       }
       if (isFilesRoute()) { var el = $('#ren-job'); if (el) el.outerHTML = renameJobHtml(st.job); else A().renderPage(); }
-      renamePollTimer = setTimeout(pollRenameJob, 700);
-    }, function () { renamePollTimer = setTimeout(pollRenameJob, 2000); });
+      renamePollTimer = Store.later(pollRenameJob, 700);
+    }, function () { renamePollTimer = Store.later(pollRenameJob, 2000); });
   }
   function renameJobHtml(j) {
     if (!j) return '';
@@ -1543,8 +1543,8 @@
         return;
       }
       if (isFilesRoute()) A().renderPage();
-      mergePollTimer = setTimeout(pollMergeJob, 700);
-    }, function () { mergePollTimer = setTimeout(pollMergeJob, 2000); });
+      mergePollTimer = Store.later(pollMergeJob, 700);
+    }, function () { mergePollTimer = Store.later(pollMergeJob, 2000); });
   }
   function mergeJobHtml(j) {
     if (!j) return '';
@@ -2121,8 +2121,8 @@
       }
       if (changed && onMergeTab()) A().renderPage();
       var busy = Object.keys(jobs).some(function (k) { return jobs[k].state !== 'done'; });
-      if (busy && onMergeTab()) cmpTimer = setTimeout(pollCompare, 2000);
-    }, function () { if (onMergeTab()) cmpTimer = setTimeout(pollCompare, 5000); });
+      if (busy && onMergeTab()) cmpTimer = Store.later(pollCompare, 2000);
+    }, function () { if (onMergeTab()) cmpTimer = Store.later(pollCompare, 5000); });
   }
   function compareHtml(g) {
     var j = (catMergeState().cmpJobs || {})[g.key];
@@ -2360,7 +2360,7 @@
     }, function (e) { st.error = e; }).then(function () {
       if (A().parseRoute().name === 'catalog' && A().parseRoute().param === 'sources') {
         A().renderPage();
-        if (st.data && st.data.sources.some(function (s) { return s.job; })) catPollTimer = setTimeout(loadCatSources, 1500);
+        if (st.data && st.data.sources.some(function (s) { return s.job; })) catPollTimer = Store.later(loadCatSources, 1500);
       }
     });
   }
@@ -3707,7 +3707,7 @@
         A().renderPage();
         // (while the source is being crawled, the tab follows it)
         clearTimeout(catFilesTimer);
-        if (st.data && st.data.crawling) catFilesTimer = setTimeout(function () { if (isCatalogRoute() && A().parseRoute().param === 'files') loadCatFiles(); }, 3000);
+        if (st.data && st.data.crawling) catFilesTimer = Store.later(function () { if (isCatalogRoute() && A().parseRoute().param === 'files') loadCatFiles(); }, 3000);
       }
     });
   }
@@ -4381,7 +4381,7 @@
         return loadTasks().then(function () {
           if (location.hash !== route.hash) return;
           A().renderPage();
-          procTimer = setTimeout(function () { if (location.hash === route.hash) processes.enter(route); }, 2000);
+          procTimer = Store.later(function () { if (location.hash === route.hash) processes.enter(route); }, 2000);
         });
       }
       load(route.hash, function () {
@@ -4396,7 +4396,7 @@
         });
       }).then(function () {
         // Live view: refresh every 2 seconds while the page is open
-        procTimer = setTimeout(function () { if (location.hash === route.hash) processes.enter(route); }, 2000);
+        procTimer = Store.later(function () { if (location.hash === route.hash) processes.enter(route); }, 2000);
       });
     }
   };
@@ -4479,10 +4479,10 @@
     var check = function () {
       api('GET', '/api/tasks/' + encodeURIComponent(id) + '?lines=10').then(function (r) {
         misses = 0;
-        if (r.task.status === 'running') setTimeout(check, 2000); else done(r.task);
+        if (r.task.status === 'running') Store.later(check, 2000); else done(r.task);
       }, function (e) {
         if (e && e.status === 404) return done({ status: 'failed' });
-        if (++misses < 30) setTimeout(check, 4000);
+        if (++misses < 30) Store.later(check, 4000);
       });
     };
     setTimeout(check, 1500);
@@ -4551,7 +4551,7 @@
         A().renderPage();
         // A log still being written: shown live
         var item = name && st.data && st.data.logs.filter(function (l) { return l.name === name; })[0];
-        if (item && item.running) st.timer = setTimeout(function () { if (location.hash === route.hash) logsPage.enter(route); }, 2000);
+        if (item && item.running) st.timer = Store.later(function () { if (location.hash === route.hash) logsPage.enter(route); }, 2000);
       });
     }
   };
@@ -5792,7 +5792,7 @@
 
   // After "Scan library" on a library page: refresh the grid when the scan ends
   function pollLibraryScan(id, route) {
-    setTimeout(function () {
+    Store.later(function () {
       if (location.hash !== route.hash) return; // left the page
       Store.libraries().then(function (r) {
         A().state.libraries = r.libraries;

@@ -478,6 +478,9 @@ function coverFromMetadata(s) {
 module.exports = {
   titleKey, workOwnerId,
   DATA_DIR, db, progress, saveLibrary, saveProgress, flushAll, reindex, dataSig, touch, generation: () => version, progressVersion: () => progressVer,
+  // (moves only with saves of the whole library and reindexes — not when one work is saved: a metadata lookup,
+  // an edit of one work — so what's built from everything else isn't built again for those)
+  baseGeneration: () => gen,
   booksOf: seriesId => booksBySeries.get(seriesId) || [],
   newId, stableId, collator, seriesMeta, linksOf, bookMeta, compareBooks, EDITIONS, splitEdition,
   userKey, canAccessLibrary, accessibleLibraries, progressOf, setProgress, clearProgress, removeUser,

@@ -32,9 +32,23 @@
     try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) { return {}; }
   }
 
+  // A page that checks the server again every few seconds (scans, crawls, downloads, tasks): in a tab that isn't
+  // shown the check waits until the tab is shown again, so many open tabs don't keep the server busy for nothing.
+  // later(fn, ms) → a timer id (clearTimeout works until the time is up)
+  var shownWaiting = [];
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    var list = shownWaiting; shownWaiting = [];
+    list.forEach(function (fn) { try { fn(); } catch (e) { setTimeout(function () { throw e; }); } });
+  });
+  function later(fn, ms) {
+    return setTimeout(function () { if (document.hidden) shownWaiting.push(fn); else fn(); }, ms);
+  }
+
   window.Store = {
     AVATAR_COLORS: ['#1a73e8', '#e8710a', '#188038', '#d93025', '#9334e6', '#007b83', '#c5221f', '#5f6368'],
     request: request,
+    later: later,
     onUnauthenticated: null,
 
     session: function () { return request('GET', '/api/session'); },

@@ -187,6 +187,7 @@ function importAll(b, { mode = 'merge', sections = null } = {}) {
     }
     if (isObj(c.settings)) db.catalogSettings = Object.assign(replace ? {} : db.catalogSettings || {}, clone(c.settings));
     if (isObj(c.templates)) out.imported.catalogTemplates = putAll(db.catalogTemplates || (db.catalogTemplates = {}), c.templates, replace);
+    try { require('./catalog').changed(); } catch (e) { console.error('[backup] catalog:', e.message); } // (its works worked out again)
   }
   if (want.has('downloads') && isObj(b.downloads) && isObj(b.downloads.jobs)) out.imported.downloadJobs = putAll(db.downloadJobs || (db.downloadJobs = {}), b.downloads.jobs, replace);
   store.reindex();
