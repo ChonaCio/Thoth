@@ -46,7 +46,7 @@ No dependencies — plain HTML/CSS/JS plus a small Node server (Node.js 18+).
   and people chips on a work page open the library filtered by them. Works can also be sorted by **score**
   (best first, works without one last). Click a work's cover to see it full size. Global search covers series, books, authors,
   genres, tags, collections and read lists.
-- **Four caches, each its own process** (started when needed, closed after a long idle time, shown on the
+- **Four caches, each its own process** (started when needed and kept open, shown on the
   Processes page): **Pages** (chapter pages, the next ones read ahead), **Covers** (in memory and on disk, read ahead
   after scans), **Works** and **Search**. If a cache process can't start, that cache runs inside the server.
 - **Search cache:** an index of every work's titles, genres (categories), tags and people answers the search box
@@ -430,6 +430,10 @@ pages and saves going on, a work page answers in about 25 ms (it used to take se
 with bigger catalogs). While a site is being crawled, its newly found works are taken into the catalog every 2
 minutes (`THOTH_CATALOG_RELOAD_MS`) and at once when the crawl ends. Tabs in the background stop checking for
 progress (scans, crawls, downloads, tasks) until they're shown again.
+One user's reading progress only renews that user's cached library answers, not everyone's. Cache processes stay
+open (set `THOTH_CACHE_IDLE_MINUTES` to close them after that many idle minutes), so pages don't wait for a cache to
+start and reload. *Load more* in the catalog never shows a work twice: if works were merged (or a crawl changed the
+list) since the page was read, the list is read again from the start.
 
 ## Run in a container (recommended for headless servers)
 
@@ -807,7 +811,8 @@ sites added as **sources**, with its metadata and chapter list.
   `/series/list`, `/genres`…) aren't. A chapter is an address under a work whose last segment is a chapter's
   (`chapter-12`, `ch-12.5`, `episode-3`, `12`). Detection falls back to guessing the most common address shapes
   when no address has a work word.
-- **Sources tab:** add a site, *Test* its settings (what the first list page and first work give),
+- **Sources tab:** add a site, *Test* its settings (what the first list page and first work give;
+  then pick listed works or paste up to 10 work addresses to test those, each shown with the fields that weren't found),
   *Crawl* it (full), *Update* it (the recently updated works and their new chapters), *Stop*, edit or remove it.
   Each source can update every day or week by itself. While it runs, a crawl shows how it's fetching: works at
   once, requests in progress and waiting their turn, and the pause per site. A crawl reads several works at once (*Works at once*,

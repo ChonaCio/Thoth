@@ -424,18 +424,49 @@ async function test(msg) {
   const adapter = ADAPTERS[src.type];
   const fetcher = createFetcher({ gapMs: 300, allowLocal: msg.allowLocal, access: accessOf(src) });
   const ctx = { src, get: fetcher.get, page: src.render ? u => fetcher.render(u, { waitMs: src.renderWaitMs }) : null, incremental: false, known: new Set() };
-  const out = { works: [], firstPageCount: 0, work: null, errors: [] };
-  try {
-    for await (const page of lister(src, adapter)(ctx)) { out.firstPageCount = page.length; out.works = page.slice(0, 8); break; }
-  } catch (e) { out.errors.push(errText(e)); }
-  if (out.works[0]) {
+  const out = { works: [], listed: [], firstPageCount: 0, work: null, tested: [], errors: [] };
+  // workUrls: the works to read (chosen in the wizard from the list, or addresses typed: works the crawl gets wrong);
+  // without them, the list's first page is read and its first work
+  const wanted = [...new Set((Array.isArray(msg.workUrls) ? msg.workUrls : []).map(u => String(u || '').trim()).filter(u => /^https?:\/\/\S+$/i.test(u)))].slice(0, 10);
+  if (!wanted.length) {
     try {
-      const w = await adapter.fetchWork(ctx, Object.assign({}, out.works[0]));
-      out.work = Object.assign({}, w, { chapters: undefined, chapterCount: w.chapters ? w.chapters.length : null, firstChapters: (w.chapters || []).slice(0, 5) });
+      for await (const page of lister(src, adapter)(ctx)) {
+        out.firstPageCount = page.length; out.works = page.slice(0, 8);
+        out.listed = page.slice(0, 100).map(w => ({ sid: w.sid, url: w.url, title: w.title || '' })); // (to choose from)
+        break;
+      }
     } catch (e) { out.errors.push(errText(e)); }
   }
+  const given = new Map((Array.isArray(msg.listed) ? msg.listed : []).filter(w => w && w.url).map(w => [String(w.url).replace(/\/+$/, ''), w]));
+  const host = h => String(h || '').toLowerCase().replace(/^www\./, '');
+  let siteHost = ''; try { siteHost = host(new URL(src.baseUrl).hostname); } catch { /* no address */ }
+  const targets = wanted.length ? wanted.map(u => given.get(u.replace(/\/+$/, '')) || { sid: testSid(src, u), url: u }) : out.works.slice(0, 1);
+  for (const t of targets) {
+    const r = { url: t.url, title: t.title || '' };
+    try {
+      let h = ''; try { h = host(new URL(t.url).hostname); } catch { /* checked above */ }
+      if (siteHost && h !== siteHost && !h.endsWith('.' + siteHost) && !siteHost.endsWith('.' + h)) throw Object.assign(new Error('That address is not on this source’s site'), { code: 'otherSite' });
+      const w = await adapter.fetchWork(ctx, Object.assign({ title: '' }, t));
+      const chs = w.chapters || [];
+      Object.assign(r, { title: w.title || r.title, altTitles: (w.altTitles || []).slice(0, 5), authors: w.authors || [], genres: w.genres || [], status: w.status || 'unknown', cover: w.cover || null,
+        summary: String(w.summary || '').slice(0, 200), chapterCount: w.chapters ? chs.length : null, firstChapters: chs.slice(0, 5), lastChapters: chs.length > 5 ? chs.slice(-3) : [],
+        premium: chs.filter(c => c.pr).length,
+        missing: ['title', 'cover', 'summary', 'genres', 'authors', 'status', 'chapters'].filter(k => (k === 'chapters' ? !chs.length : k === 'status' ? !w.status || w.status === 'unknown' : Array.isArray(w[k]) ? !w[k].length : !w[k])) });
+    } catch (e) { r.error = errText(e); if (e.code === 'blocked') out.errors.push(r.error); }
+    out.tested.push(r);
+  }
+  // (the first work as before: the Sources page's Test shows it)
+  const first = out.tested.find(x => !x.error);
+  if (first && !wanted.length) out.work = Object.assign({}, first);
+  else if (!wanted.length && out.tested[0] && out.tested[0].error) out.errors.push(out.tested[0].error);
   out.requests = fetcher.stats.requests;
   return out;
+}
+// A work's id from its address, as the site's list would give it (MangaDex: its id; WEBTOON: title_no; else its path)
+function testSid(src, u) {
+  const md = /\/title\/([0-9a-f-]{36})/i.exec(u); if (src.type === 'mangadex' && md) return md[1];
+  const wt = /[?&]title_no=(\d+)/.exec(u); if (src.type === 'webtoons' && wt) return wt[1];
+  return u.replace(/^https?:\/\/[^/]+/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
 }
 
 if (require.main === module && process.send) {

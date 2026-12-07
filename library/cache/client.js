@@ -1,5 +1,5 @@
-// The server's side of a cache process (host.js): started on the first request, closed after idleMs without
-// requests, started again if it stopped. With THOTH_SCAN_IN_PROCESS=1 (or if a process can't be started) the
+// The server's side of a cache process (host.js): started on the first request (or at server start), kept running
+// (closed when idle only with THOTH_CACHE_IDLE_MINUTES), started again if it stopped. With THOTH_SCAN_IN_PROCESS=1 (or if a process can't be started) the
 // cache runs inside the server instead. info() is synchronous: the process reports its statistics every 2 s.
 // persist: { save: () => args, restore: () => args } — a cache that keeps its memory on disk (cache/persist.js):
 // restored as soon as its process starts, saved every SAVE_EVERY_MS while it was used, before it closes when
@@ -21,8 +21,10 @@ function revive(r) {
 }
 const QUIET = new Set(['save', 'restore', 'configure', 'status', 'ping']); // (calls that don't make a snapshot due)
 
-function cacheService(kind, { idleMs = 10 * 60 * 1000, label, persist = null } = {}) {
+const IDLE_MS = Math.max(0, Number(process.env.THOTH_CACHE_IDLE_MINUTES) || 0) * 60000;
+function cacheService(kind, { label, persist = null } = {}) {
   if (services.has(kind)) return services.get(kind);
+  const idleMs = IDLE_MS;
   const s = {
     kind, label: label || kind, mode: process.env.THOTH_SCAN_IN_PROCESS === '1' ? 'inline' : 'process',
     child: null, pid: null, startedAt: null, pending: new Map(), seq: 0, idleTimer: null, last: null, restarts: 0, lastError: null, requests: 0, inline: null,
@@ -79,8 +81,11 @@ function cacheService(kind, { idleMs = 10 * 60 * 1000, label, persist = null } =
       s.child.send({ reqId, op, args });
     });
   }
+  // A cache keeps running once started (what it holds is what makes pages quick): closed only when idleMs > 0 —
+  // THOTH_CACHE_IDLE_MINUTES for every cache, for a server short of memory — or when the server stops
   function idle() {
     clearTimeout(s.idleTimer);
+    if (!(idleMs > 0)) return;
     s.idleTimer = setTimeout(async () => {
       if (s.pending.size || !s.child) return;
       await s.save().catch(() => {}); // (what it keeps, on disk before it goes)

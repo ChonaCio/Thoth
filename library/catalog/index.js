@@ -487,7 +487,12 @@ function testSource(body) {
   // (editing a source: its saved cookies and headers are used too, unless the form gives new ones)
   const saved = body && body.sourceId && db.catalogSources[body.sourceId];
   const s = Object.assign(parseSource(body, saved && saved.access ? { access: saved.access } : undefined), { id: 'test' });
-  return ask({ type: 'test', source: s, allowLocal: ALLOW_LOCAL });
+  // workUrls: works to read instead of the list's first one (≤ 10); listed: the list's entries they were chosen from
+  const workUrls = (Array.isArray(body.workUrls) ? body.workUrls : []).map(u => String(u || '').trim()).filter(Boolean).slice(0, 10);
+  if (workUrls.some(u => !publicUrl(u, ALLOW_LOCAL))) throw err(400, 'invalidUrl');
+  const listed = (Array.isArray(body.listed) ? body.listed : []).slice(0, 200).filter(w => w && typeof w.url === 'string')
+    .map(w => ({ sid: String(w.sid || '').slice(0, 500), url: w.url.slice(0, 2000), title: String(w.title || '').slice(0, 300) }));
+  return ask({ type: 'test', source: s, allowLocal: ALLOW_LOCAL, workUrls, listed });
 }
 // What a site's robots.txt, sitemaps and pages say about it: proposed settings for a new source
 function detectSource(url) {
@@ -1050,8 +1055,8 @@ const loose = s => String(s || '').replace(/[^\p{L}\p{N}\n]+/gu, ' ').replace(/ 
 // (yes|no), genre, merged, type, status, sites ('1' | '2' | '3' = at least 3), updated ('day' | 'week' | 'month':
 // a chapter or change within), with/without (genres or tags it must have / must not have, comma separated),
 // author (part of an author's name), chapters ('yes': only works with chapters found, 'no': only works without)
-function filtered(q) {
-  let items = catalogItems();
+function filtered(q, base = null) {
+  let items = base || catalogItems();
   const term = searchable(q.q);
   // (every title of every site and version, and authors; also with punctuation ignored: "Solo Leveling Ragnarok"
   // finds "Solo Leveling: Ragnarok")
@@ -1094,9 +1099,20 @@ function sortItems(items, sort) {
   };
   return items.slice().sort(sorters[sort] || sorters.title);
 }
+// Every work in each order asked for, kept while the works and what the library has are the same (sorting tens of
+// thousands of titles is most of a list's time; filtering a sorted list keeps its order)
+let sortedMemo = { items: null, lib: null, by: new Map() };
+function sortedItems(sort) {
+  const items = catalogItems();
+  if (sortedMemo.items !== items || sortedMemo.lib !== itemsMemo.lib) sortedMemo = { items, lib: itemsMemo.lib, by: new Map() };
+  const k = sort || 'title';
+  if (!sortedMemo.by.has(k)) sortedMemo.by.set(k, sortItems(items, sort));
+  return sortedMemo.by.get(k);
+}
 function list(q) {
-  const items = sortItems(filtered(q), q.sort);
-  const offset = Math.max(0, Number(q.offset) || 0), limit = Math.min(200, Math.max(1, Number(q.limit) || 60));
+  const items = filtered(q, sortedItems(q.sort));
+  // (up to 1000: "Load more" reading a changed list again as far as it was shown)
+  const offset = Math.max(0, Number(q.offset) || 0), limit = Math.min(1000, Math.max(1, Number(q.limit) || 60));
   return { total: items.length, offset, items: items.slice(offset, offset + limit).map(publicItem) };
 }
 const publicItem = it => { const o = Object.assign({}, it); delete o._parts; delete o._part; delete o._members; delete o._group; delete o._view; delete o._text; delete o._loose; delete o._titles; delete o._allTitles; delete o._allSources; return o; };
@@ -1736,7 +1752,7 @@ async function compareOne(key) {
 }
 
 /* ---------------- covers: the catalog thumbnails cache ---------------- */
-const thumbs = cacheService('catthumbs', { label: 'Catalog thumbnails', idleMs: 10 * 60 * 1000 });
+const thumbs = cacheService('catthumbs', { label: 'Catalog thumbnails' });
 const thumbCfg = () => { const c = require('../../config').get(); return { memMb: c.catalogThumbMemMb, diskMb: c.catalogThumbDiskMb, perMin: c.catalogThumbsPerMin }; };
 // The page a work's cover is shown on (its own page; the referer image servers expect from a browser)
 const coverReferer = w => (w && w.url) || (db.catalogSources[w && w.sourceId] || {}).baseUrl || '';

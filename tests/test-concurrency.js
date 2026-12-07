@@ -96,6 +96,55 @@ const work = key => call('GET', '/api/catalog/work?key=' + encodeURIComponent(ke
   ok(!(await work(target)).data.work.inLibrary, 'renamed back: not matched any more');
   ok((await work('src-conc0:w30')).data.work.inLibrary.seriesId === seriesIds[10], '(and its own catalog work, "Lib Work 10", is matched again)');
 
+  // ---- caches: kept running, and someone reading doesn't drop everyone's answers ----
+  ok((await call('POST', '/api/users', { username: 'reader', password: 'readerpass1', role: 'user' })).status < 300, 'a second user');
+  const adminCookie = cookie;
+  cookie = (await call('POST', '/api/login', { username: 'reader', password: 'readerpass1' })).cookie;
+  const readerPage = () => call('GET', '/api/series/' + seriesIds[20]);
+  cookie = adminCookie;
+  const adminPage = () => call('GET', '/api/series/' + seriesIds[20]);
+  await adminPage();
+  ok((await adminPage()).cache === 'hit', 'a library work’s page asked again: from the Works cache');
+  cookie = (await call('POST', '/api/login', { username: 'reader', password: 'readerpass1' })).cookie;
+  await readerPage();
+  ok((await call('PUT', '/api/books/' + bookIds[400] + '/progress', { page: 5 })).status === 200, 'the other user reads a chapter of it');
+  const readerAfter = await readerPage();
+  cookie = adminCookie;
+  ok((await adminPage()).cache === 'hit' && readerAfter.cache !== 'hit' && readerAfter.data.books.some(b => b.progress && b.progress.page === 5),
+    'their own page is built again with their progress; the administrator’s stays cached');
+  const procs = (await call('GET', '/api/processes')).data;
+  ok(procs.caches.length >= 4 && procs.caches.every(c => !c.idleCloseMs), `caches aren't closed when idle (${procs.caches.map(c => c.kind + ':' + c.idleCloseMs).join(', ')})`);
+
+  // ---- "Load more" while works are merged: never the same work twice (js/store.js, as the page runs it) ----
+  {
+    const vm = require('vm');
+    const w = (key, sources) => ({ key, title: key, sources: (sources || [key]).map(k => ({ key: k })), versions: [] });
+    // 130 works; after the first page, w005 and w010 are merged into one work (g:1, listed where w005 was), so
+    // every work after w010 moves up one place
+    const names = Array.from({ length: 130 }, (_, i) => 'w' + String(i).padStart(3, '0'));
+    let merged = false;
+    const list = () => (merged ? names.filter(l => l !== 'w010').map(l => (l === 'w005' ? w('g:1', ['w005', 'w010']) : w(l))) : names.map(l => w(l)));
+    const asked = [];
+    const ctx = { window: {}, document: { addEventListener() {}, hidden: false }, localStorage: { getItem: () => null, setItem() {} }, setTimeout, clearTimeout, console, URLSearchParams,
+      fetch: async u => {
+        const q = new URL(u, 'http://x').searchParams, off = Number(q.get('offset')), lim = Number(q.get('limit'));
+        asked.push(off + '/' + lim);
+        const body = { items: list().slice(off, off + lim), total: list().length, ver: merged ? 'v2' : 'v1' };
+        return { ok: true, status: 200, json: async () => body };
+      } };
+    vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(APP, 'js', 'store.js'), 'utf8'), ctx);
+    const S = ctx.window.Store;
+    const first = await S.catalogPage({}, [], null);
+    merged = true;
+    const more = await S.catalogPage({}, first.items, first.ver);
+    const keys = more.items.map(x => x.key);
+    ok(first.items.length === 60 && keys.length === new Set(keys).size && keys.length === 120 && keys.includes('g:1') && !keys.includes('w005') && !keys.includes('w010') && keys.includes('w060') && asked.slice(-2).join() === '60/60,0/120',
+      `Load more after a merge: the list read again as far as shown, no work twice, none skipped (${keys.length} works; requests ${asked.join(' ')})`);
+    // The same work twice in what comes back (a merge between pages with the same version): one card, the merged one
+    const joined = S.joinWorks([w('a'), w('b'), w('c')], [w('g:2', ['b', 'c']), w('d')]);
+    ok(joined.map(x => x.key).join() === 'a,g:2,d', `works joined without repeats: a merged work takes its sites' places (${joined.map(x => x.key).join()})`);
+  }
+
   // ---- many tabs at once while works and progress are being saved ----
   let stop = false; const lat = { work: [], series: [], links: [], probe: [] };
   const writer = (async () => { let i = 0; while (!stop) { await call('PATCH', '/api/series/' + seriesIds[(i++ * 13) % SERIES], { summary: 'Edit ' + i }); await wait(300); } })();

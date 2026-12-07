@@ -308,8 +308,9 @@ const handlers = {
     return true;
   }
 };
-diskCount().catch(() => {});
-keepCount().catch(() => {});
+// (the folders counted for the Processes page a minute after starting: with tens of thousands of covers, looking at
+// each file at once would hold up the covers being asked for)
+setTimeout(() => { diskCount().catch(() => {}); keepCount().catch(() => {}); }, Number(process.env.THOTH_THUMB_COUNT_DELAY_MS) || 60000).unref();
 const info = () => Object.assign({}, lru.info(), stats, {
   disk: disk ? { files: disk.files, bytes: disk.bytes, maxBytes: cfg.diskMb * 1024 * 1024 } : null,
   kept: keepStats.files != null ? { files: keepStats.files, bytes: keepStats.bytes, moved: keepStats.moved } : null,

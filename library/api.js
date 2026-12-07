@@ -1,6 +1,7 @@
 // HTTP API for libraries, series, books, pages, reading progress, collections, read lists and search.
 // Every route requires a signed-in user and only returns content from libraries that user may access.
 const fs = require('fs');
+const crypto = require('crypto');
 const zlib = require('zlib');
 const os = require('os');
 const path = require('path');
@@ -524,9 +525,13 @@ const RESPONSE_ROUTES = /^\/api\/(series|series\/facets|series\/[\w-]+|home)$/;
 // may have another shape — taken back when its process starts, for the version current then)
 const CODE_SIG = (() => { try { return require('../updater').serverCodeFingerprint(); } catch { return ''; } })();
 const dataSig = () => store.dataSig() + '|' + CODE_SIG;
-const worksCache = cacheService('works', { label: 'Works', idleMs: 30 * 60 * 1000,
-  persist: { save: () => ({ sig: dataSig(), ver: responseVersion() }), restore: () => ({ sig: dataSig(), ver: responseVersion() }) } });
-function responseVersion() { return store.generation() + ':' + store.progressVersion(); }
+// (saved: the answers still good — each user's own progress version; taken back for the versions current then)
+const worksCache = cacheService('works', { label: 'Works',
+  persist: { save: () => ({ sig: dataSig(), ver: responseBase(), users: store.userProgressVersions() }), restore: () => ({ sig: dataSig(), ver: responseBase(), users: store.userProgressVersions() }) } });
+// An answer's version: the data's and the asker's own reading progress (someone reading elsewhere doesn't make
+// everyone's cached pages be built again: only theirs)
+const responseBase = () => store.generation() + ':' + store.progressVersion();
+function responseVersion(user) { return store.generation() + ':' + store.progressVersionOf(user); }
 function responseKey(user, p, q) {
   const sorted = [...q.entries()].sort((a, b) => (a[0] + '=' + a[1]).localeCompare(b[0] + '=' + b[1]));
   return [user.username.toLowerCase(), user.role, Array.isArray(user.libraries) ? user.libraries.join(',') : '*', p, new URLSearchParams(sorted).toString()].join('\0');
@@ -538,8 +543,10 @@ function cacheInfo() { const i = worksCache.info(); return Object.assign({ pid: 
 // (the Merge tab's lists too: suggestions, saved merges and corrections depend only on the same data)
 const CATALOG_ROUTES = /^\/api\/catalog(\/facets|\/work|\/in-library|\/merge-suggestions|\/merged|\/corrections)?$/;
 // (its fingerprint: the library's and each source's crawled file — the durable part of catalog.dataVersion)
-const catalogSig = () => dataSig() + '|' + String(catalog.dataVersion()).split(':').slice(1).join(':');
-const catalogCache = cacheService('catworks', { label: 'Catalog works', idleMs: 30 * 60 * 1000,
+// (not reading progress nor the users: catalog answers don't show them, so they're taken back after a restart even
+// when people read meanwhile)
+const catalogSig = () => crypto.createHash('sha1').update(JSON.stringify(store.db)).digest('hex') + '|' + CODE_SIG + '|' + String(catalog.dataVersion()).split(':').slice(1).join(':');
+const catalogCache = cacheService('catworks', { label: 'Catalog works',
   persist: { save: () => ({ sig: catalogSig(), ver: catalog.dataVersion() }), restore: () => ({ sig: catalogSig(), ver: catalog.dataVersion(), memMb: catalogCacheMb() }) } });
 const catalogCacheMb = () => Number(require('../config').get().catalogWorksCacheMb) || 32;
 function catalogKey(p, q) {
@@ -553,7 +560,7 @@ function catalogKey(p, q) {
  * against the current one), and answers only count works in the libraries the asker may see. */
 // (both indexes saved to disk: the library's with the library's fingerprint, the catalog's with the catalog's)
 const searchSnapArgs = () => { const a = { sig: dataSig(), gen: store.generation() }; try { a.catSig = catalogSig(); a.catGen = catalog.dataVersion(); } catch { /* no catalog */ } return a; };
-const searchCache = cacheService('search', { label: 'Search', idleMs: 30 * 60 * 1000, persist: { save: searchSnapArgs, restore: searchSnapArgs } });
+const searchCache = cacheService('search', { label: 'Search', persist: { save: searchSnapArgs, restore: searchSnapArgs } });
 // The catalog's index in the Search cache: sent again when the catalog's data changed (its data version)
 let catalogSearchLoading = null;
 async function searchCatalog(text) {
@@ -604,13 +611,13 @@ async function handle(ctx) {
   let { send } = ctx;
   if (method === 'GET' && RESPONSE_ROUTES.test(p)) {
     const key = responseKey(user, p, q);
-    const ver = responseVersion();
+    const ver = responseVersion(user);
     const hit = await worksCache.call('get', { key, ver }).catch(() => null);
     if (hit) return sendCachedJson(res, hit, true);
     send = (status, data) => {
       if (status !== 200) return ctx.send(status, data);
       const json = JSON.stringify(data);
-      if (ver === responseVersion()) worksCache.call('put', { key, ver, body: json }).catch(() => {}); // (not if something changed while it was built)
+      if (ver === responseVersion(user)) worksCache.call('put', { key, ver, body: json }).catch(() => {}); // (not if something changed while it was built)
       return sendCachedJson(res, json, false);
     };
   } else if (method === 'GET' && CATALOG_ROUTES.test(p) && isAdmin(user)) { // (the catalog is for administrators: others get its 403 below)
@@ -892,6 +899,8 @@ async function handle(ctx) {
       const out = catalog.list(f);
       // (each work marked with the download jobs it's in)
       try { require('./downloads').markItems(out.items); } catch (e) { console.error('[downloads] marks:', e.message); }
+      // (the list's version: "Load more" reads it again from the start when it changed meanwhile — a merge, a crawl)
+      try { out.ver = crypto.createHash('sha1').update(String(catalog.dataVersion())).digest('hex').slice(0, 16); } catch { /* none */ }
       return send(200, out);
     }
     // GET /api/catalog/export.csv|json?<filters>: the filtered list; /api/catalog/work/chapters.csv|json?key=: one work's combined chapter list

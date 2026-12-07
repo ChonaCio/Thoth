@@ -232,6 +232,14 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
   const guarded = (await call('POST', '/api/catalog/sources', { name: 'Guarded', type: 'madara', baseUrl: SITE + '/guarded', gapMs: 200 })).data.source;
   const test = (await call('POST', '/api/catalog/sources/test', madara)).data.test;
   ok(test.firstPageCount === 2 && test.work && test.work.title === 'Blue Moon' && test.work.chapterCount === 4, `“Test” shows what the settings find (${test.firstPageCount} works, first: ${test.work && test.work.title}, ${test.work && test.work.chapterCount} chapters)`);
+  ok(test.listed.length === 2 && test.listed.every(w => w.url && w.title), 'the list’s works come back to choose from');
+  // The works chosen (from the list, or an address typed), each read on its own; one on another site is refused
+  const chosen = (await call('POST', '/api/catalog/sources/test', Object.assign({}, madara, { workUrls: [test.listed[1].url, SITE + '/madara/manga/green-field/', 'https://example.org/manga/x/'], listed: test.listed }))).data.test;
+  const byUrl = u => chosen.tested.find(x => x.url === u) || {};
+  ok(chosen.tested.length === 3 && !chosen.listed.length && byUrl(test.listed[1].url).title === test.listed[1].title && byUrl(test.listed[1].url).chapterCount > 0 &&
+    byUrl(SITE + '/madara/manga/green-field/').title === 'Green Field' && byUrl(SITE + '/madara/manga/green-field/').chapterCount === 1 && Array.isArray(byUrl(SITE + '/madara/manga/green-field/').missing) &&
+    /not on this source/.test(byUrl('https://example.org/manga/x/').error || ''),
+    `Test of chosen works: each read with what's missing (${chosen.tested.map(x => (x.title || x.url) + ':' + (x.error ? 'error' : x.chapterCount + ' ch, missing ' + x.missing.join('/'))).join('; ')})`);
 
   // ---- crawling ----
   await call('POST', `/api/catalog/sources/${madara.id}/crawl`, { mode: 'full' });

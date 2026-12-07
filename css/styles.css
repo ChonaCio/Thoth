@@ -627,6 +627,16 @@ a.chip--filter:hover { background: var(--hover); color: var(--text); }
 .msrc-pre { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--bg-alt); font-size: 12px; line-height: 1.5; overflow-x: auto; white-space: pre; }
 .msrc-report { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
 .msrc-report p { margin: 0; }
+/* The wizard's Test: each work read (missing fields marked), and the works to choose for another test */
+.wz-tested-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.wz-tested { border-left: 3px solid var(--success, #188038); padding: 2px 0 2px 10px; overflow-wrap: anywhere; }
+.wz-tested--part { border-left-color: var(--warning, #e8710a); }
+.wz-tested--bad { border-left-color: var(--danger, #d93025); }
+.wz-tested > a { font-weight: 500; }
+.wz-tested__missing { color: var(--warning-text, #b06000); }
+.wz-pick { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 12px; margin: 8px 0 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wz-pick__list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.wz-pick__item { display: flex; gap: 8px; align-items: flex-start; font-size: 0.875rem; overflow-wrap: anywhere; }
 .msrc-libs, .msrc-examples, .msrc-results { margin: 0; padding-left: 18px; font-size: 13px; }
 .msrc-examples { padding-left: 16px; color: var(--text-muted); }
 .msrc-examples code, .msrc-libs code { font-size: 12px; overflow-wrap: anywhere; }

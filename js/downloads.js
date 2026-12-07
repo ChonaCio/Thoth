@@ -286,10 +286,11 @@
     var seq = s.seq = (s.seq || 0) + 1;
     s.loading = true;
     if (reset) { s.items = null; drawWorks(); }
-    var params = { q: q.length >= 2 ? q : '', sources: sites.join(','), sort: 'title', limit: 60, offset: reset ? 0 : (s.items || []).length };
-    api('GET', '/api/catalog?' + Store.qs(params)).then(function (r) {
+    var params = { q: q.length >= 2 ? q : '', sources: sites.join(','), sort: 'title' };
+    // (more: never the same work twice, even when works were merged meanwhile)
+    Store.catalogPage(params, reset ? [] : s.items || [], s.ver).then(function (r) {
       if (st.ed !== ed || seq !== s.seq) return;
-      s.items = reset ? r.items : (s.items || []).concat(r.items); s.total = r.total; s.sites = sites.length;
+      s.items = r.items; s.total = r.total; s.ver = r.ver; s.sites = sites.length;
     }, function () { if (seq === s.seq) s.items = []; }).then(function () { if (seq === s.seq) { s.loading = false; if (st.ed === ed) drawWorks(); } });
   }
   function search(q) {

@@ -45,7 +45,37 @@
     return setTimeout(function () { if (document.hidden) shownWaiting.push(fn); else fn(); }, ms);
   }
 
+  // Catalog lists, a page at a time ("Load more"). A work is never shown twice: an entry that is the same work as one
+  // shown (the same key, one of its sites or versions — a merge made meanwhile turns several entries into one) takes
+  // that one's place. When the list changed since what's shown was read (its version: a merge, a crawl), it's read
+  // again from the start as far as shown plus a page, so nothing is repeated or skipped.
+  // catalogPage(params, shown, ver) → Promise { items, total, ver }
+  var catKeys = function (it) {
+    return [it.key].concat((it.sources || []).map(function (x) { return x.key; }), (it.versions || []).map(function (v) { return v.key; }));
+  };
+  function joinWorks(shown, more) {
+    var out = shown.slice(), at = {};
+    out.forEach(function (it, i) { catKeys(it).forEach(function (k) { at[k] = i; }); });
+    more.forEach(function (it) {
+      var hit = null;
+      catKeys(it).forEach(function (k) { if (hit == null && at[k] != null && out[at[k]]) hit = at[k]; });
+      if (hit == null) { out.push(it); hit = out.length - 1; } else out[hit] = it;
+      catKeys(it).forEach(function (k) { if (at[k] != null && at[k] !== hit) out[at[k]] = null; at[k] = hit; });
+    });
+    return out.filter(Boolean);
+  }
+  function catalogPage(params, shown, ver) {
+    shown = shown || [];
+    var get = function (offset, limit) { return request('GET', '/api/catalog?' + window.Store.qs(Object.assign({}, params, { offset: offset, limit: limit }))); };
+    return get(shown.length, 60).then(function (r) {
+      if (!shown.length || !ver || !r.ver || r.ver === ver) return { items: joinWorks(shown, r.items), total: r.total, ver: r.ver };
+      return get(0, Math.min(1000, shown.length + 60)).then(function (r2) { return { items: joinWorks([], r2.items), total: r2.total, ver: r2.ver }; });
+    });
+  }
+
   window.Store = {
+    catalogPage: catalogPage,
+    joinWorks: joinWorks,
     AVATAR_COLORS: ['#1a73e8', '#e8710a', '#188038', '#d93025', '#9334e6', '#007b83', '#c5221f', '#5f6368'],
     request: request,
     later: later,

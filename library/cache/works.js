@@ -1,6 +1,7 @@
 // Works cache (its own process): ready answers (JSON text) for work lists, filters, work pages and Home, keyed
-// by the user and the request. An answer is only given back for the data version it was built for (the server
-// sends the current one with each lookup), so a change anywhere makes old answers miss. LRU by size
+// by the user and the request. An answer is only given back for the version it was built for (the server sends the
+// current one with each lookup: the data's, and the asker's own reading progress), so a change to the library makes
+// old answers miss; someone's reading only their own. LRU by size
 // (THOTH_RESPONSE_CACHE_MB, default 32).
 // Saved to disk (save) and taken back when the process starts again (restore): the answers still good when saved,
 // kept with a fingerprint of the data files; restored for the current version only if the data is the same.
@@ -21,20 +22,21 @@ const handlers = {
   },
   put({ key, ver, body }) { lru.set(key, { ver, body }); return true; },
   clear() { lru.clear(); return true; },
-  // { sig, ver }: the answers good for this version, with the data's fingerprint
-  async save({ sig, ver }) {
+  // { sig, ver, users }: the answers good now, with the data's fingerprint. An answer's version is the data's (ver)
+  // and its user's own reading progress (users: user key → version; the key starts with the user)
+  async save({ sig, ver, users = {} }) {
     const list = [];
-    for (const [key, v] of lru.entries()) if (v.ver === ver) list.push({ key, data: v.body });
+    for (const [key, v] of lru.entries()) if (v.ver === ver + '.' + (users[key.split('\0')[0]] || 0)) list.push({ key, data: v.body });
     const r = await persist.write('works', { sig }, list);
     if (r) Object.assign(snap, { savedAt: new Date().toISOString(), saved: r.entries, bytes: r.bytes });
     return r;
   },
   // { sig, ver }: the saved answers, good for this version when the data is still what they were built from
-  async restore({ sig, ver }) {
+  async restore({ sig, ver, users = {} }) {
     const s = await persist.read('works');
     if (!s) return { restored: 0 };
     if (s.header.sig !== sig) { snap.skipped = 'the library changed since'; return { restored: 0, changed: true }; }
-    for (const e of s.entries) if (!lru.has(e.key)) lru.set(e.key, { ver, body: e.data.toString('utf8') });
+    for (const e of s.entries) if (!lru.has(e.key)) lru.set(e.key, { ver: ver + '.' + (users[e.key.split('\0')[0]] || 0), body: e.data.toString('utf8') });
     Object.assign(snap, { restored: s.entries.length, restoredAt: new Date().toISOString(), skipped: null });
     return { restored: s.entries.length };
   }

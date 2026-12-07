@@ -89,9 +89,13 @@ function dataSig() {
   for (const f of ['config.json', 'users.json']) { h.update('\0'); try { h.update(fs.readFileSync(path.join(DATA_DIR, f))); } catch { /* none yet */ } }
   return h.digest('hex');
 }
-// Reading progress has its own version (cached responses that show progress depend on it)
+// Reading progress has its own version (cached responses that show progress depend on it): one per user (what someone
+// reads changes only their own pages: the others' cached answers stay), and one for all (renames moving everyone's)
 let progressVer = 0;
-const saveProgress = () => { progressVer++; scheduleSave('progress'); };
+const progressVers = new Map(); // user key → version
+const saveProgress = (who) => { if (who) progressVers.set(who, (progressVers.get(who) || 0) + 1); else progressVer++; scheduleSave('progress'); };
+const progressVersionOf = user => progressVer + '.' + (progressVers.get(user.username.toLowerCase()) || 0);
+const userProgressVersions = () => Object.fromEntries(progressVers); // (user key → version)
 
 /* ---------------- indexes ---------------- */
 // Defined before the first reindex() below: sorting books with equal numbers falls back to comparing names
@@ -331,15 +335,15 @@ function setProgress(user, book, page, completed) {
   const pg = Math.max(1, Math.min(Number(page) || 1, count || Number(page) || 1));
   const done = completed != null ? Boolean(completed) : count > 0 && pg >= count;
   progress[key][book.id] = { page: done && count ? count : pg, completed: done, updatedAt: new Date().toISOString() };
-  saveProgress();
+  saveProgress(key);
   return progress[key][book.id];
 }
 function clearProgress(user, bookId) {
   const p = progress[userKey(user)];
-  if (p && p[bookId]) { delete p[bookId]; saveProgress(); }
+  if (p && p[bookId]) { delete p[bookId]; saveProgress(userKey(user)); }
 }
 function removeUser(username) {
-  if (progress[username.toLowerCase()]) { delete progress[username.toLowerCase()]; saveProgress(); }
+  if (progress[username.toLowerCase()]) { delete progress[username.toLowerCase()]; saveProgress(username.toLowerCase()); }
 }
 
 /* ---------------- views sent to the browser ---------------- */
@@ -477,7 +481,7 @@ function coverFromMetadata(s) {
 
 module.exports = {
   titleKey, workOwnerId,
-  DATA_DIR, db, progress, saveLibrary, saveProgress, flushAll, reindex, dataSig, touch, generation: () => version, progressVersion: () => progressVer,
+  DATA_DIR, db, progress, saveLibrary, saveProgress, flushAll, reindex, dataSig, touch, generation: () => version, progressVersion: () => progressVer, progressVersionOf, userProgressVersions,
   // (moves only with saves of the whole library and reindexes — not when one work is saved: a metadata lookup,
   // an edit of one work — so what's built from everything else isn't built again for those)
   baseGeneration: () => gen,

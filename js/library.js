@@ -1845,9 +1845,10 @@
     st.loading = true;
     var grid = $('#cat-grid');
     if (grid && !append) { grid.classList.add('is-loading'); }
-    return api('GET', '/api/catalog?' + Store.qs(Object.assign(catFilterParams(), { offset: append ? st.items.length : 0, limit: 60 }))).then(function (r) {
+    // (Load more: never the same work twice, even when works were merged meanwhile — Store.catalogPage)
+    return Store.catalogPage(catFilterParams(), append ? st.items : [], st.ver).then(function (r) {
       if (seq !== st.seq) return;
-      st.items = append ? st.items.concat(r.items) : r.items; st.total = r.total; st.error = null;
+      st.items = r.items; st.total = r.total; st.ver = r.ver; st.error = null;
     }, function (e) { if (seq === st.seq) st.error = e; }).then(function () { if (seq === st.seq) { st.loading = false; renderCatalogGrid(); } });
   }
   function renderCatalogGrid() {
@@ -2381,17 +2382,39 @@
     return '<p class="muted small crawl-requests">' + esc(t('cat.crawlRequests', { lanes: r.lanes || 1, active: r.active || 0, waiting: r.waiting || 0, parallel: r.parallel || 1, gap: gap(r.gapMs) }) +
       (r.crawlDelay != null ? ' · ' + t('cat.crawlDelay', { s: r.crawlDelay }) : '')) + '</p>';
   }
-  function testReport(r) {
+  // A Test's report. pick (the wizard): the works the list gave, to choose which ones to read, and addresses to add
+  // (a work the crawl gets wrong); then each work read, with what was found and what's missing
+  function testReport(r, pick) {
     if (!r) return '';
     if (r.loading) return '<p class="muted small"><span class="spinner spinner--sm"></span> ' + esc(t('cat.testing')) + '</p>';
     if (r.error) return '<p class="notice notice--error small">' + esc(A().errMsg(r.error)) + '</p>';
-    var x = r.test, w = x.work;
-    return '<div class="msrc-report">' +
-      (x.errors.length ? '<p class="notice notice--error small">' + esc(x.errors.join(' · ')) + '</p>' : '') +
-      '<p class="small"><strong>' + esc(t('cat.testList', { count: x.firstPageCount })) + '</strong> ' + esc(x.works.map(function (s) { return s.title || s.sid; }).join(' · ')) + '</p>' +
-      (w ? '<p class="small">' + esc(t('cat.testWork', { title: w.title || '—', chapters: w.chapterCount == null ? '—' : w.chapterCount, genres: (w.genres || []).join(', ') || '—', authors: (w.authors || []).join(', ') || '—' })) + '</p>' +
-        (w.firstChapters && w.firstChapters.length ? '<p class="muted small">' + esc(w.firstChapters.map(function (c) { return (c.n || '?') + ' ' + (c.t || ''); }).join(' · ')) + '</p>' : '') : '') +
-      '<p class="muted small">' + esc(t('cat.testRequests', { count: x.requests })) + '</p></div>';
+    var x = r.test, chosen = Boolean(r.chosen);
+    var chs = function (list) { return list.map(function (c) { return (c.n || '?') + ' ' + (c.t || ''); }).join(' · '); };
+    var one = function (w) {
+      if (w.error) return '<li class="wz-tested wz-tested--bad"><a href="' + esc(w.url) + '" target="_blank" rel="noopener noreferrer">' + esc(w.title || w.url) + '</a><p class="notice notice--error small">' + esc(w.error) + '</p></li>';
+      return '<li class="wz-tested' + (w.missing && w.missing.length ? ' wz-tested--part' : '') + '"><a href="' + esc(w.url) + '" target="_blank" rel="noopener noreferrer">' + esc(w.title || w.url) + '</a>' +
+        '<p class="small">' + esc(t('cat.testWork', { title: w.title || '—', chapters: w.chapterCount == null ? '—' : w.chapterCount, genres: (w.genres || []).join(', ') || '—', authors: (w.authors || []).join(', ') || '—' })) +
+          (w.status && w.status !== 'unknown' ? ' · ' + esc(t('cat.testStatus', { status: w.status })) : '') + (w.premium ? ' · ' + esc(t('cat.testPremium', { count: w.premium })) : '') + '</p>' +
+        (w.firstChapters && w.firstChapters.length ? '<p class="muted small">' + esc(chs(w.firstChapters)) + (w.lastChapters && w.lastChapters.length ? ' … ' + esc(chs(w.lastChapters)) : '') + '</p>' : '') +
+        (w.missing && w.missing.length ? '<p class="small wz-tested__missing">' + esc(t('cat.testMissing', { fields: w.missing.map(function (k) { return t('cat.testField.' + k); }).join(', ') })) + '</p>' : '') + '</li>';
+    };
+    var tested = x.tested || (x.work ? [x.work] : []);
+    var html = '<div class="msrc-report">' + (x.errors.length ? '<p class="notice notice--error small">' + esc(x.errors.join(' · ')) + '</p>' : '');
+    if (!chosen) html += '<p class="small"><strong>' + esc(t('cat.testList', { count: x.firstPageCount })) + '</strong> ' + (pick ? '' : esc(x.works.map(function (s) { return s.title || s.sid; }).join(' · '))) + '</p>';
+    if (chosen) html += '<p class="small"><strong>' + esc(t('cat.testChosen', { count: tested.length })) + '</strong></p>';
+    else if (tested.length) html += '<p class="muted small">' + esc(t('cat.testFirst')) + '</p>';
+    html += tested.length ? '<ul class="wz-tested-list">' + tested.map(one).join('') + '</ul>' : '';
+    html += '<p class="muted small">' + esc(t('cat.testRequests', { count: x.requests })) + '</p>';
+    if (pick) {
+      var listed = pick.listed || [], sel = pick.urls || [];
+      html += '<fieldset class="wz-pick"><legend>' + esc(t('cat.testPick')) + '</legend><p class="muted small">' + esc(t('cat.testPickHelp')) + '</p>' +
+        (listed.length ? '<div class="wz-pick__list">' + listed.map(function (w) {
+          return '<label class="wz-pick__item"><input type="checkbox" class="wz-pick-cb" value="' + esc(w.url) + '"' + (sel.indexOf(w.url) !== -1 ? ' checked' : '') + '> <span>' + esc(w.title || w.sid || w.url) + '</span></label>';
+        }).join('') + '</div>' : '') +
+        '<label class="field"><span class="field__label">' + esc(t('cat.testUrls')) + '</span><textarea id="wz-test-urls" rows="3" placeholder="https://…">' + esc(pick.extra || '') + '</textarea></label>' +
+        '<div class="wz-actions"><button type="button" class="btn btn--outline" data-wz-act="test-works">' + icon('play') + esc(t('cat.testWorks')) + '</button></div></fieldset>';
+    }
+    return html + '</div>';
   }
   // A source's buttons, always the same ones in the same places: crawling on the left, the source itself on the
   // right. One that can't be used now is greyed out, with why on hover
@@ -2706,7 +2729,7 @@
     rows.push([t('cat.srcSchedule'), t('cat.schedule.' + d.schedule)]);
     return '<dl class="pref-list wz-review">' + rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd><code>' + esc(r[1] || '—') + '</code></dd>'; }).join('') + '</dl>' +
       (d.autoDetect ? '<p class="muted small">' + esc(t('cat.detectNote')) + '</p>' : '') +
-        '<div class="wz-actions"><button type="button" class="btn btn--outline" data-wz-act="test"' + (wz.test && wz.test.loading ? ' disabled' : '') + '>' + icon('play') + esc(t('cat.test')) + '</button></div>' + testReport(wz.test);
+        '<div class="wz-actions"><button type="button" class="btn btn--outline" data-wz-act="test"' + (wz.test && wz.test.loading ? ' disabled' : '') + '>' + icon('play') + esc(t('cat.test')) + '</button></div>' + testReport(wz.test, wz.test && !wz.test.loading && !wz.test.error ? wz.testPick || (wz.testPick = { listed: [], urls: [], extra: '' }) : null);
   }
   // What the settings as they are find on a work of the site (a Test): each field found (with its value) or missing,
   // so it's clear what's left to pick
@@ -3490,6 +3513,13 @@
     if (!wz) return;
     var pv = wz.pv;
     if (el.id === 'wz-pv-url') { pv.typed = el.value; return; }
+    // (the works chosen to test, and the addresses typed: kept when the wizard is drawn again)
+    if (wz.testPick && el.id === 'wz-test-urls') { wz.testPick.extra = el.value; return; }
+    if (wz.testPick && el.classList && el.classList.contains('wz-pick-cb')) {
+      var pu = wz.testPick.urls.filter(function (u) { return u !== el.value; });
+      wz.testPick.urls = el.checked ? pu.concat(el.value) : pu;
+      return;
+    }
     if (e.type === 'change' && el.id === 'wz-pv-images') {
       pv.images = el.checked; if (!pv.images) pv.scripts = false;
       // (the copy that loads nothing from the site comes from the server)
@@ -3651,7 +3681,23 @@
     }
     if (act === 'test') {
       wz.test = { loading: true }; wzRender();
-      return api('POST', '/api/catalog/sources/test', wzFullBody()).then(function (r) { wz.test = { test: r.test }; }, function (err) { wz.test = { error: err }; }).then(function () { if (wz) wzRender(); });
+      return api('POST', '/api/catalog/sources/test', wzFullBody()).then(function (r) {
+        wz.test = { test: r.test };
+        var pk = wz.testPick || (wz.testPick = { listed: [], urls: [], extra: '' });
+        if (r.test && r.test.listed && r.test.listed.length) pk.listed = r.test.listed;
+      }, function (err) { wz.test = { error: err }; }).then(function () { if (wz) wzRender(); });
+    }
+    // The works chosen from the list and the addresses typed: read with the settings as they are, one report each
+    if (act === 'test-works') {
+      var pk2 = wz.testPick || (wz.testPick = { listed: [], urls: [], extra: '' });
+      pk2.urls = $$('.wz-pick-cb').filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+      var ta = $('#wz-test-urls'); pk2.extra = ta ? ta.value : pk2.extra;
+      var urls = pk2.urls.concat(String(pk2.extra || '').split(/\s+/).filter(function (u) { return /^https?:\/\/\S+$/i.test(u); }));
+      if (!urls.length) { A().toast(t('cat.testPickNone')); return; }
+      if (urls.length > 10) { A().toast(t('cat.testPickMax')); return; }
+      wz.test = { loading: true }; wzRender();
+      return api('POST', '/api/catalog/sources/test', Object.assign(wzFullBody(), { workUrls: urls, listed: pk2.listed })).then(function (r) { wz.test = { test: r.test, chosen: true }; }, function (err) { wz.test = { error: err }; })
+        .then(function () { if (wz) wzRender(); });
     }
     if (act === 'save') {
       wz.saving = true; wz.error = null; wzRender();
