@@ -72,7 +72,7 @@
         '<h2 class="card__title"><a href="#downloads/job?id=' + encodeURIComponent(j.id) + '">' + esc(j.name) + '</a>' + (j.enabled ? '' : ' <span class="badge">' + esc(t('dl.paused')) + '</span>') + '</h2>' +
         '<p class="muted small">' + esc(t('dl.into', { library: j.libraryName || '—' }) + ' · ' + scheduleText(j.schedule) + (j.enabled && j.nextRunAt ? ' · ' + t('dl.nextRun', { time: when(j.nextRunAt) }) : '')) + '</p></div></div>' +
       '<p class="small">' + esc(what + t('dl.worksCount', { count: j.worksCount })) + (j.someWorks.length ? '<span class="muted"> — ' + esc(j.someWorks.join(', ') + (j.worksCount > j.someWorks.length ? '…' : '')) + '</span>' : '') + '</p>' +
-      '<p class="muted small">' + esc([t('dl.mode.' + j.mode), versionsText(j.versions), t('dl.atATime', { count: j.concurrency }), j.sourceOrder.map(sourceName).join(' › ')].join(' · ')) + '</p>' +
+      '<p class="muted small">' + esc([t('dl.mode.' + j.mode), versionsText(j.versions), t('dl.atATime', { count: j.concurrency }) + (j.pageConcurrency ? ' (' + t('dl.pagesAtATime', { count: j.pageConcurrency }) + ')' : ''), j.sourceOrder.map(sourceName).join(' › ')].join(' · ')) + '</p>' +
       '<p class="small dl-counts"><span class="dl-stat dl-stat--done">' + icon('check') + esc(t('dl.doneCount', { count: c.done || 0 })) + (c.bytes ? ' · ' + esc(fmtSize(c.bytes)) : '') + '</span>' +
         (c.locked ? '<span class="dl-stat dl-stat--locked">' + icon('lock') + esc(t('dl.lockedCount', { count: c.locked })) + '</span>' : '') +
         (c.failed ? '<span class="dl-stat dl-stat--failed">' + icon('close') + esc(t('dl.failedCount', { count: c.failed })) + '</span>' : '') +
@@ -83,7 +83,8 @@
         '<div class="cat-src__group" role="group" aria-label="' + esc(t('dl.grpRun')) + '">' +
           b({ act: 'run', cls: 'btn--primary', icon: 'play', label: t('dl.runNow'), title: t('dl.runNowHelp'), off: busy, why: t('dl.why.running') }) +
           b({ act: 'run-full', icon: 'sync', label: t('dl.fullPass'), title: t('dl.fullPassHelp'), off: busy, why: t('dl.why.running') }) +
-          b({ act: 'stop', icon: 'stop', label: t('proc.stop'), off: !busy, why: t('dl.why.notRunning') }) +
+          b({ act: 'stop', icon: 'stop', label: t('proc.stop'), title: t('dl.stopHelp'), off: !busy || (j.run && j.run.stopping), why: busy ? t('dl.stoppingNow') : t('dl.why.notRunning') }) +
+          (busy && j.run.status === 'running' ? b({ act: 'cancel', cls: 'btn--outline btn--danger', icon: 'cancel', label: t('dl.cancelNow'), title: t('dl.cancelNowHelp'), off: j.run.cancelling, why: t('dl.cancellingNow') }) : '') +
           (c.failed ? b({ act: 'retry-job', icon: 'restart_alt', label: t('dl.retryFailed', { count: c.failed }), title: t('dl.retryFailedHelp'), off: busy, why: t('dl.why.running') }) : '') +
         '</div>' +
         '<div class="cat-src__group" role="group" aria-label="' + esc(t('dl.grpJob')) + '">' +
@@ -105,7 +106,7 @@
   /* ---------------- a job's settings ---------------- */
   function newDraft(workKey) {
     var libs = (A().state.libraries || []);
-    return { name: '', libraryId: libs.length ? libs[0].id : '', enabled: true, sourceOrder: null, listSources: [], autoAll: false, mode: 'priority', versions: ['base'], concurrency: 2,
+    return { name: '', libraryId: libs.length ? libs[0].id : '', enabled: true, sourceOrder: null, listSources: [], autoAll: false, mode: 'priority', versions: ['base'], concurrency: 2, pageConcurrency: 0,
       minChapter: null, maxChapter: null, maxPerRun: 0, workOrder: 'title', blacklist: null, schedule: { type: 'daily', hours: 24, time: '03:00', days: [1] }, works: [], _work: workKey || null };
   }
   function openEditor(route) {
@@ -162,6 +163,8 @@
       '<h2 class="card__title">' + esc(t('dl.whichCopy')) + '</h2>' +
       ['priority', 'quality'].map(function (m) { return '<label class="checkbox dl-radio"><input type="radio" name="dl-mode" value="' + m + '"' + (j.mode === m ? ' checked' : '') + ' /><span><strong>' + esc(t('dl.mode.' + m)) + '</strong> — ' + esc(t('dl.modeHelp.' + m)) + '</span></label>'; }).join('') +
       '<label class="field dl-field"><span>' + esc(t('dl.concurrency')) + '</span><select class="select" id="dl-conc">' + [1, 2, 3, 4, 6].map(function (n) { return opt(n, n === 1 ? t('dl.oneAtATime') : String(n), j.concurrency); }).join('') + '</select></label>' +
+      '<label class="field dl-field"><span>' + esc(t('dl.pageConcurrency')) + '</span><select class="select" id="dl-page-conc">' + [0, 1, 2, 3, 4, 6, 8].map(function (n) { return opt(n, n === 0 ? t('dl.pageConcSite') : n === 1 ? t('dl.oneAtATime') : String(n), j.pageConcurrency || 0); }).join('') + '</select></label>' +
+      '<p class="muted small">' + esc(t('dl.pageConcurrencyHelp')) + '</p>' +
       '<p class="muted small">' + esc(t('dl.brokenHelp')) + '</p>' +
     '</section>';
     var bl = j.blacklist || { genres: [], tags: [] };
@@ -309,7 +312,7 @@
       name: $('#dl-name').value.trim(), libraryId: $('#dl-library').value, enabled: $('#dl-enabled').checked,
       listSources: vals('dl-list'), autoAll: $('#dl-auto').checked, workOrder: $('#dl-order').value,
       sourceOrder: $$('#dl-sources .dl-order__item').filter(function (li) { return $('input', li).checked; }).map(function (li) { return li.dataset.id; }),
-      mode: (($$('input[name="dl-mode"]:checked')[0]) || {}).value || 'priority', concurrency: Number($('#dl-conc').value),
+      mode: (($$('input[name="dl-mode"]:checked')[0]) || {}).value || 'priority', concurrency: Number($('#dl-conc').value), pageConcurrency: Number($('#dl-page-conc').value) || 0,
       versions: vals('dl-ver'), minChapter: $('#dl-min').value, maxChapter: $('#dl-max').value, maxPerRun: Number($('#dl-per-run').value) || 0,
       blacklist: { genres: $('#dl-bl-genres').value, tags: $('#dl-bl-tags').value },
       schedule: { type: $('#dl-sched').value, hours: Number($('#dl-hours').value), time: $('#dl-time').value, days: vals('dl-day').map(Number) },
@@ -442,6 +445,10 @@
       }
       if (act === 'run' || act === 'run-full') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/run', { full: act === 'run-full' }).then(function () { A().toast(t('dl.started')); loadList(); }, fail);
       if (act === 'stop') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/stop', {}).then(function () { A().toast(t('dl.stopping')); loadList(); }, fail);
+      if (act === 'cancel') {
+        if (!window.confirm(t('dl.cancelConfirm'))) return;
+        return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/stop', { force: true }).then(function () { A().toast(t('dl.cancellingNow')); loadList(); }, fail);
+      }
       if (act === 'delete') {
         var j = (st.list.jobs || []).filter(function (x) { return x.id === id; })[0];
         if (!window.confirm(t('dl.deleteConfirm', { name: j ? j.name : '' }))) return;

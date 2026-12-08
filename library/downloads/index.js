@@ -73,6 +73,8 @@ function cleanJob(b, prev = {}) {
     if (!j.versions.length) throw err(400, 'noVersions', 'Pick at least one version to download');
   }
   if ('concurrency' in b || !prev.concurrency) j.concurrency = Math.max(1, Math.min(6, Math.round(Number(b.concurrency) || 2)));
+  // Page images fetched at once for each chapter being downloaded (0: the site's own setting, its "requests at once")
+  if ('pageConcurrency' in b || !('pageConcurrency' in prev)) j.pageConcurrency = Math.max(0, Math.min(8, Math.round(Number(b.pageConcurrency) || 0)));
   if ('minChapter' in b) j.minChapter = num(b.minChapter);
   if ('maxChapter' in b) j.maxChapter = num(b.maxChapter);
   if ('maxPerRun' in b || !('maxPerRun' in prev)) j.maxPerRun = Math.max(0, Math.min(100000, Math.round(Number(b.maxPerRun) || 0)));
@@ -375,10 +377,14 @@ function run(id, { full = false, reason = 'manual', only = null } = {}) {
   pump();
   return { status: liveRun(id) ? 'running' : 'queued' };
 }
-function stop(id) {
+// Stop: no new chapter is started, the ones downloading are finished and saved. force (Cancel now): the run ends at
+// once — chapters still downloading are dropped (nothing of them saved, their state left as it was: downloaded
+// again next time); chapters already saved stay
+function stop(id, { force = false } = {}) {
   const qi = queue.findIndex(q => q.jobId === id);
   if (qi !== -1) queue.splice(qi, 1);
   if (!liveRun(id)) return qi !== -1;
+  if (force) fs.writeFileSync(path.join(jobDir(id), 'cancel'), new Date().toISOString());
   fs.writeFileSync(path.join(jobDir(id), 'stop'), new Date().toISOString());
   return true;
 }
@@ -403,8 +409,9 @@ function startRun(q) {
     if (s) sources[sid] = { id: sid, name: s.name, type: s.type, baseUrl: s.baseUrl, gapMs: s.gapMs, concurrency: s.concurrency, access: s.access || null, selectors: s.selectors ? { pageImages: s.selectors.pageImages || null } : null };
   }
   fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ runId, jobId: j.id, jobName: j.name, full: q.full, reason: q.reason, logFile, allowLocal: ALLOW_LOCAL,
-    mode: j.mode, concurrency: j.concurrency, sources, plan: true, only: q.only || null, job: j }));
+    mode: j.mode, concurrency: j.concurrency, pageConcurrency: j.pageConcurrency || 0, sources, plan: true, only: q.only || null, job: j }));
   fs.rmSync(path.join(dir, 'stop'), { force: true });
+  fs.rmSync(path.join(dir, 'cancel'), { force: true });
   fs.writeFileSync(path.join(dir, 'progress.json'), JSON.stringify({ runId, jobId: j.id, status: 'starting', full: q.full, startedAt: startedAt.toISOString(), total: 0, done: 0, phase: 'planning' }));
   const out = fs.openSync(path.join(dir, 'run.log'), 'a');
   const child = spawn(process.execPath, [path.join(__dirname, 'runner.js'), dir], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: Object.assign({}, process.env, { THOTH_DB_READONLY: '1' }) });
@@ -455,7 +462,8 @@ function pump() {
     const first = !recent.has(id) && !pumpTimer;
     recent.set(id, p.runId);
     if (first && j.lastRunId === p.runId) continue; // (noticed before a restart)
-    const summary = p.error || (p.status === 'done' && !p.total ? 'nothing new to download' : `${p.ok || 0} downloaded, ${p.failed || 0} failed, ${p.locked || 0} locked` + (p.status === 'stopped' ? `, ${(p.total || 0) - (p.done || 0)} not started (stopped)` : ''));
+    const summary = p.error || (p.status === 'done' && !p.total ? 'nothing new to download' : `${p.ok || 0} downloaded, ${p.failed || 0} failed, ${p.locked || 0} locked` +
+      (p.status === 'stopped' ? (p.cancelled ? `, cancelled: ${p.discarded || 0} chapter(s) being downloaded dropped, ${Math.max(0, (p.total || 0) - (p.done || 0) - (p.discarded || 0))} not started` : `, ${(p.total || 0) - (p.done || 0)} not started (stopped)`) : ''));
     tasks.endById(p.runId, p.status === 'done' ? 'done' : p.status === 'stopped' ? 'stopped' : 'failed', summary);
     let full = false; try { full = JSON.parse(fs.readFileSync(path.join(jobDir(id), 'run.json'), 'utf8')).full; } catch { /* gone */ }
     Object.assign(j, { lastRunId: p.runId, lastRunAt: p.finishedAt, lastStatus: summary, nextRunAt: j.enabled ? nextRun(j.schedule) : null });
@@ -499,6 +507,7 @@ function runView(id) {
   if (!p) return null;
   const started = Date.parse(p.startedAt || 0) || Date.now();
   return { status: 'running', phase: p.phase || 'downloading', pid: p.pid || null, full: Boolean(p.full), startedAt: p.startedAt, total: p.total || 0, done: p.done || 0, ok: p.ok || 0, failed: p.failed || 0, locked: p.locked || 0,
+    stopping: fs.existsSync(path.join(jobDir(id), 'stop')), cancelling: fs.existsSync(path.join(jobDir(id), 'cancel')),
     bytes: p.bytes || 0, current: p.current || [], etaMs: p.done >= 2 && p.total ? Math.round((Date.now() - started) / p.done * (p.total - p.done)) : null };
 }
 function view(j, { details = false } = {}) {
@@ -506,7 +515,7 @@ function view(j, { details = false } = {}) {
   const works = jobWorks(j);
   const v = {
     id: j.id, name: j.name, enabled: j.enabled, libraryId: j.libraryId, libraryName: (db.libraries[j.libraryId] || {}).name || null,
-    sourceOrder: j.sourceOrder, listSources: j.listSources, autoAll: j.autoAll, mode: j.mode, versions: j.versions, concurrency: j.concurrency,
+    sourceOrder: j.sourceOrder, listSources: j.listSources, autoAll: j.autoAll, mode: j.mode, versions: j.versions, concurrency: j.concurrency, pageConcurrency: j.pageConcurrency || 0,
     minChapter: j.minChapter != null ? j.minChapter : null, maxChapter: j.maxChapter != null ? j.maxChapter : null, maxPerRun: j.maxPerRun || 0, workOrder: j.workOrder,
     blacklist: j.blacklist || null, schedule: j.schedule, nextRunAt: j.enabled ? j.nextRunAt || null : null, lastRunAt: j.lastRunAt || null, lastStatus: j.lastStatus || null,
     fullPassAt: j.fullPassAt || null, excluded: (j.excluded || []).length, worksCount: works.length, someWorks: works.slice(0, 4).map(w => w.title),

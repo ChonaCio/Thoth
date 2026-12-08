@@ -875,8 +875,28 @@ function worksForSeries(ids) {
   return out.sort((a, b) => (a.by === 'link' ? 0 : 1) - (b.by === 'link' ? 0 : 1)).slice(0, 10);
 }
 
+// A catalog work's metadata for the library (the "External catalog" metadata site, metadata/providers.js), in the
+// metadata sites' shape: titles, summary, people, genres, status, type, year, its cover's address (a copy saved
+// while crawling is used, not the site asked again) and a link to one of its sites. null: no such work
+function metadataOf(key) {
+  catalogItems();
+  const it = itemsMemo.byKey.get(String(key || ''));
+  if (!it) return null;
+  const cw = workByKey(it.coverKey) || {};
+  const site = it.sources.find(s => s.url) || {};
+  const opt = v => (v == null || v === '' || v === 'unknown' || (Array.isArray(v) && !v.length) ? undefined : v);
+  return { id: it.key, url: site.url || undefined, title: it.title, altTitles: it.altTitles || [], summary: opt(it.summary), status: opt(it.status), type: opt(it.type), year: opt(it.year),
+    authors: opt((it.authors || []).map(name => ({ name, role: 'writer' }))), genres: opt(it.genres), cover: opt(cw.cover), sites: [...new Set(it.sources.map(s => s.name))] };
+}
+// Catalog works whose titles or authors have these words (the Identify dialog's search on the catalog)
+function metadataSearch(q) {
+  const term = String(q || '').trim();
+  if (!term) return [];
+  return filtered({ q: term }).slice(0, 8).map(it => metadataOf(it.key)).filter(Boolean);
+}
+
 // Works as shown: merged groups count once (the primary's metadata, every source's chapters)
-let itemsMemo = { ver: null, items: null };
+let itemsMemo ={ ver: null, items: null };
 // A version's key: 'base', 'colored', 'raw+uncensored'…; its rank (Regular first, then as the library orders them)
 const editionKey = list => (list && list.length ? list.slice().sort((a, b) => EDITION_ORDER.indexOf(a) - EDITION_ORDER.indexOf(b)).join('+') : 'base');
 const editionRank = key => (key === 'base' ? 0 : key.includes('+') ? 10 + key.split('+').length : 1 + EDITION_ORDER.indexOf(key));
@@ -1837,4 +1857,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, worksForSeries, unmatchLibrary, unmatchedOf, pumpCrawls, changed };
+  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, worksForSeries, metadataOf, metadataSearch, unmatchLibrary, unmatchedOf, pumpCrawls, changed };

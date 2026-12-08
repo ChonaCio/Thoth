@@ -140,7 +140,7 @@ const books = async seriesId => (await call('GET', `/api/series/${seriesId}`)).d
 
   // ---- lists, filters, permissions ----
   const srcs = (await call('GET', '/api/metadata/sources')).data;
-  ok(srcs.folder.length === 1 && srcs.online.length === 8 && srcs.online.every(o => Array.isArray(o.usedBy)) && srcs.matchModes.join() === 'path,name', 'sources list: folder sources + 8 online sites with the libraries using them');
+  ok(srcs.folder.length === 1 && srcs.online.length === 9 && srcs.online.some(o => o.id === 'catalog') && srcs.online.every(o => Array.isArray(o.usedBy)) && srcs.matchModes.join() === 'path,name', 'sources list: folder sources + 8 online sites and the external catalog, with the libraries using them');
   ok((await works('&metadata=matched')).map(s => s.title).sort().join() === 'A Short Story,One Piece', 'metadata filter counts folder matches as matched');
   ok((await call('POST', `/api/series/${op.id}/metadata/identify`, { provider: A.id, id: 'x' })).status === 400, 'Identify only uses online sites');
   await call('POST', '/api/users', { username: 'bob', password: 'bobpass12' });

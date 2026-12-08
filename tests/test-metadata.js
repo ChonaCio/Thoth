@@ -45,11 +45,12 @@ const byTitle = (items, t) => items.find(s => s.workTitle === t || s.title === t
 
   // ---- providers & library settings ----
   const prov = (await call('GET', '/api/metadata/providers')).data;
-  ok(prov.providers.length === 8 && prov.providers.find(p => p.id === 'comicvine').needsKey && !prov.providers.find(p => p.id === 'comicvine').defaultOn, '8 providers; Comic Vine needs a key and is off by default');
+  ok(prov.providers.length === 9 && prov.providers.find(p => p.id === 'comicvine').needsKey && !prov.providers.find(p => p.id === 'comicvine').defaultOn && !prov.providers.find(p => p.id === 'catalog').defaultOn,
+    '9 providers (8 sites and the external catalog); Comic Vine needs a key and is off by default, the catalog too');
   const order = [{ id: 'anilist', enabled: true }, { id: 'mangadex', enabled: true }, { id: 'kitsu', enabled: true }, { id: 'openlibrary', enabled: true },
     { id: 'mangaupdates', enabled: false }, { id: 'myanimelist', enabled: false }];
   const L = (await call('POST', '/api/libraries', { name: 'Comics', root: MEDIA, metadata: { providers: order, cover: 'missing' } })).data.library;
-  ok(L.metadata.providers.map(p => p.id).slice(0, 4).join() === 'anilist,mangadex,kitsu,openlibrary' && L.metadata.providers.length === 8
+  ok(L.metadata.providers.map(p => p.id).slice(0, 4).join() === 'anilist,mangadex,kitsu,openlibrary' && L.metadata.providers.length === 9
     && L.metadata.providers.find(p => p.id === 'googlebooks').enabled === false && L.metadata.autoFetch === true, 'library keeps the chosen order; providers not sent are appended with their defaults');
   ok((await call('PATCH', `/api/libraries/${L.id}`, { metadata: { cover: 'sometimes' } })).status === 400, 'invalid cover setting rejected');
 

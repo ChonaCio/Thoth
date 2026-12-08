@@ -401,7 +401,18 @@ const comicvine = {
   }
 };
 
-const PROVIDERS = [anilist, mangadex, mangaupdates, kitsu, myanimelist, openlibrary, googlebooks, comicvine];
+/* ================= Thoth's own external catalog (crawled sites) ================= */
+// Off unless turned on for a library. A library work's entry here is the catalog work it's matched with (the
+// catalog's own match: a site link, else its titles; "Not this work" respected), so it isn't searched by title
+// (metadata/index.js); the Identify dialog can search and pick one. Nothing is fetched from the sites: the
+// catalog's crawled data is read (in this process).
+const catalogSite = {
+  id: 'catalog', name: 'External catalog', homepage: '#catalog', types: ['manga', 'manhwa', 'manhua', 'webcomic', 'comic', 'novel'], defaultOff: true, catalog: true,
+  async search(q) { return require('../catalog').metadataSearch(q); },
+  async fetch(id) { return require('../catalog').metadataOf(id); }
+};
+
+const PROVIDERS = [anilist, mangadex, mangaupdates, kitsu, myanimelist, openlibrary, googlebooks, comicvine, catalogSite];
 const BY_ID = Object.fromEntries(PROVIDERS.map(p => [p.id, p]));
 
 /* ---------------- matching a search result to a library title ---------------- */

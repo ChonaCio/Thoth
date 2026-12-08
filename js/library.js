@@ -792,6 +792,7 @@
   var PROVIDER_NAMES = { anilist: 'AniList', mangadex: 'MangaDex', mangaupdates: 'MangaUpdates', kitsu: 'Kitsu', myanimelist: 'MyAnimeList',
     openlibrary: 'Open Library', googlebooks: 'Google Books', comicvine: 'Comic Vine' };
   function providerName(id) {
+    if (id === 'catalog') return t('meta.catalogSource'); // (the external catalog: this server's own crawled sites)
     if (PROVIDER_NAMES[id]) return PROVIDER_NAMES[id];
     var p = (providersCache || []).filter(function (x) { return x.id === id; })[0]; // folder sources have their own names
     return p ? p.name : id;
@@ -4024,9 +4025,9 @@
         var key = p.needsKey ? (p.keySet ? '<span class="badge badge--ok">' + esc(t('cfg.keySet')) + '</span>' : '<span class="badge badge--danger">' + esc(t('meta.needsKey')) + '</span>')
           : p.optionalKey ? (p.keySet ? '<span class="badge badge--ok">' + esc(t('cfg.keySet')) + '</span>' : '<span class="badge">' + esc(t('msrc.keyOptional')) + '</span>') : '';
         return '<section class="card lib-card msrc-card">' +
-          '<div class="lib-card__head"><span class="lib-card__icon">' + icon('open_in_new') + '</span><div>' +
-            '<h3 class="card__title"><a href="' + esc(p.homepage) + '" target="_blank" rel="noopener noreferrer">' + esc(p.name) + '</a></h3>' + key + '</div></div>' +
-          '<p class="small">' + esc(p.types.map(function (ty) { return t('type.' + ty); }).join(', ')) + '</p>' +
+          '<div class="lib-card__head"><span class="lib-card__icon">' + icon(p.catalog ? 'travel_explore' : 'open_in_new') + '</span><div>' +
+            '<h3 class="card__title">' + (p.catalog ? '<a href="#catalog">' + esc(providerName(p.id)) + '</a>' : '<a href="' + esc(p.homepage) + '" target="_blank" rel="noopener noreferrer">' + esc(p.name) + '</a>') + '</h3>' + key + '</div></div>' +
+          '<p class="small">' + esc(p.catalog ? t('meta.catalogSourceNote') : p.types.map(function (ty) { return t('type.' + ty); }).join(', ')) + '</p>' +
           usedByLine(p.usedBy) +
           (p.needsKey || p.optionalKey ? '<p class="field__help"><a href="#server-settings">' + esc(t('msrc.keysIn')) + '</a></p>' : '') +
           '<div class="msrc-search"><input type="search" placeholder="' + esc(t('msrc.tryPlaceholder')) + '" data-msrc-q="' + p.id + '" aria-label="' + esc(t('msrc.try')) + ' ' + esc(p.name) + '" />' +
@@ -5183,7 +5184,7 @@
         var ok = usableSource(p);
         var on = ok && (which === 'all' || (which === 'library' && p.enabled));
         return '<label class="identify__src' + (ok ? '' : ' is-off') + '"' + (ok ? '' : ' title="' + esc(t('meta.needsKey')) + '"') + '>' +
-          '<input type="checkbox" data-src="' + esc(p.id) + '"' + (on ? ' checked' : '') + (ok ? '' : ' disabled') + ' />' + esc(p.name) + '</label>';
+          '<input type="checkbox" data-src="' + esc(p.id) + '"' + (on ? ' checked' : '') + (ok ? '' : ' disabled') + ' />' + esc(p.catalog ? providerName(p.id) : p.name) + '</label>';
       }).join('') +
       '<span class="identify__src-actions">' +
         '<button type="button" class="btn btn--text btn--small" data-src-set="library">' + esc(t('meta.librarySources')) + '</button>' +
@@ -5261,10 +5262,11 @@
   function providerRow(p) {
     var keyNote = p.needsKey && !p.keySet ? t('meta.needsKey') : p.optionalKey && !p.keySet ? t('meta.optionalKey') : '';
     var folder = p.kind === 'folder';
+    var name = p.catalog ? providerName(p.id) : p.name;
     return '<li class="prov-item' + (folder ? ' prov-item--folder' : '') + '" data-id="' + esc(p.id) + '">' +
-      '<label class="checkbox prov-item__check"><input type="checkbox"' + (p.enabled ? ' checked' : '') + ' aria-label="' + esc(p.name) + '" />' +
-        '<span><strong>' + (folder ? icon('description') + ' ' : '') + esc(p.name) + '</strong>' +
-        '<span class="prov-item__types">' + (folder ? esc(t('msrc.folderSourceNote', { folder: p.folder })) : p.types.map(function (ty) { return esc(t('type.' + ty)); }).join(', ')) + '</span>' +
+      '<label class="checkbox prov-item__check"><input type="checkbox"' + (p.enabled ? ' checked' : '') + ' aria-label="' + esc(name) + '" />' +
+        '<span><strong>' + (folder ? icon('description') + ' ' : p.catalog ? icon('travel_explore') + ' ' : '') + esc(name) + '</strong>' +
+        '<span class="prov-item__types">' + (folder ? esc(t('msrc.folderSourceNote', { folder: p.folder })) : p.catalog ? esc(t('meta.catalogSourceNote')) : p.types.map(function (ty) { return esc(t('type.' + ty)); }).join(', ')) + '</span>' +
         (keyNote ? '<span class="prov-item__note">' + esc(keyNote) + '</span>' : '') + '</span></label>' +
       '<span class="prov-item__move">' +
         '<button type="button" class="icon-btn icon-btn--sm" data-fd="prov-up" data-icon="arrow_upward" title="' + esc(t('meta.moveUp')) + '" aria-label="' + esc(t('meta.moveUp')) + '"></button>' +

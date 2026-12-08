@@ -257,6 +257,13 @@ order them with the arrows.
 | Open Library | Books, novels, comics | — |
 | Google Books | Books, novels, comics | optional (off by default) |
 | Comic Vine | Western comics | required (off by default) |
+| External catalog | Works the catalog crawled from your sites | — (off by default) |
+
+- **External catalog as a source.** Turned on for a library, each work takes the metadata (titles, summary,
+  people, genres, status, type, year, cover) of the catalog work it's matched with — the same match the catalog
+  shows as "Your library has it" (a site link first, else titles; *Not this work* is respected). It isn't searched
+  by title; the Identify dialog can search the catalog and pick a work by hand. Nothing is asked of the sites:
+  the crawled data is used, and the cover saved while crawling.
 
 - **How results are combined.** For each work, the enabled sources are asked in order with the work's title
   (the folder name without its version suffix). Results are compared with **all** the titles the work is known
@@ -936,7 +943,13 @@ a work's page in the catalog (its **Download** box: add it to a job, or start a 
   order: title, order added, newest chapters first, or your own (arrows).
 - **Sites & quality:** the sites the job may download from, in order. *Site order* takes each chapter from the
   first site with a whole copy; *Best quality* looks at the first page on every site and takes the copy with the
-  widest pages. Each chapter is downloaded **once**, and several chapters at a time (1–6).
+  widest pages. Each chapter is downloaded **once**, and several chapters at a time (1–6). *Page images at once
+  per chapter* (1–8, default: as each site allows) sets how many of a chapter's pages are fetched together; a site
+  may then get up to chapters × pages requests at once (16 at most), still with its pause between requests,
+  robots.txt and slowing down when it asks.
+- **Stop or cancel:** *Stop* starts no new chapter and finishes (and saves) the ones being downloaded. *Cancel
+  now* ends the run at once: chapters still being downloaded are dropped — nothing of them is saved, they aren't
+  marked failed, and they're downloaded on the next run; chapters already saved stay.
 - **Split chapters:** when one site has a chapter whole (5) and another has it in parts (5.1, 5.2), only one of the
   two is downloaded — the whole one, unless its parts were downloaded already or the whole one can't be had
   (premium everywhere, failed); the others show *Not needed (split chapter)*. A decimal chapter on a site that also

@@ -869,7 +869,8 @@ async function handle(ctx) {
     }
     if ((m = /^\/api\/downloads\/jobs\/([\w-]+)\/(run|stop|retry|works|restore-excluded)$/.exec(p)) && method === 'POST') {
       if (m[2] === 'run') return send(202, downloads.run(m[1], { full: Boolean(b.full) }));
-      if (m[2] === 'stop') return send(200, { stopped: downloads.stop(m[1]) });
+      // { force?: cancel now — chapters still downloading are dropped, not saved }
+      if (m[2] === 'stop') return send(200, { stopped: downloads.stop(m[1], { force: Boolean(b.force) }) });
       // { key?: a work, chapter?: one chapter, locked?: also locked ones, run?: start a run of just them now }
       if (m[2] === 'retry') return send(200, downloads.retry(m[1], { key: b.key ? String(b.key) : null, chapter: b.chapter ? String(b.chapter) : null, locked: Boolean(b.locked), now: Boolean(b.run) }));
       if (m[2] === 'works') return send(200, downloads.addWorks(m[1], b.keys));

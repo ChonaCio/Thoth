@@ -7,6 +7,7 @@
 //   progress.json  { runId, pid, status, startedAt, heartbeatAt, finishedAt, total, done, ok, failed, locked,
 //                    current: [what is downloading now], bytes, error } (every second)
 //   stop           present → no new chapter is started; the run ends after the ones in progress
+//   cancel         present → the run ends at once; the chapters in progress are dropped (not saved)
 // Each chapter is downloaded once, from the first site (or with "best quality" the site with the widest pages)
 // that has a whole, readable copy; locked/premium copies are never unlocked or worked around.
 const fs = require('fs');
@@ -31,9 +32,24 @@ function main() {
   const prog = { runId: run.runId, jobId: run.jobId, pid: process.pid, status: 'running', phase: run.plan ? 'planning' : 'downloading', full: Boolean(run.full), startedAt: new Date().toISOString(), heartbeatAt: null, finishedAt: null,
     total: (run.chapters || []).length, done: 0, ok: 0, failed: 0, locked: 0, bytes: 0, current: [], error: null };
   const save = () => { prog.heartbeatAt = new Date().toISOString(); prog.mem = require('../procstats').own(); try { writeJson('progress.json', prog); } catch (e) { console.error('[downloads] progress:', e.message); } };
-  let stopping = false;
+  let stopping = false, cancelling = false;
   save();
-  const beat = setInterval(() => { save(); if (!stopping && fs.existsSync(path.join(dir, 'stop'))) { stopping = true; log('stop asked: finishing the chapters in progress'); } }, 1000);
+  const beat = setInterval(() => {
+    save();
+    if (!cancelling && fs.existsSync(path.join(dir, 'cancel'))) cancel();
+    else if (!stopping && fs.existsSync(path.join(dir, 'stop'))) { stopping = true; log('stop asked: finishing the chapters in progress'); }
+  }, 1000);
+  // Cancel now: no request more, the chapters being downloaded dropped (nothing of them was written: a chapter's
+  // file is written in one go once all its pages are in, and their state stays as it was, so they're downloaded
+  // next time); the run ends at once (a request still waiting for its site isn't waited for)
+  function cancel() {
+    cancelling = stopping = true;
+    prog.cancelled = true;
+    prog.discarded = labels.size;
+    log(`cancelled: ${labels.size} chapter(s) being downloaded dropped${labels.size ? ` (${[...labels.keys()].join(' | ')})` : ''}; nothing of them is saved`);
+    for (const f of fetchers.values()) f.stop();
+    setTimeout(() => { prog.status = 'stopped'; summary(); finish(); }, 1500).unref();
+  }
   const log = (...a) => {
     const line = a.join(' ');
     console.log(new Date().toISOString(), line);
@@ -59,10 +75,16 @@ function main() {
   process.on('unhandledRejection', e => log('an error nothing waited for:', bugOf(e)));
   // One polite fetcher per source (its pace, parallel requests and Access settings; robots.txt of every host asked)
   const fetchers = new Map();
+  // Page images at once per chapter: the job's setting, else the site's own "requests at once". With the job's
+  // setting a site may get up to chapters × pages requests at once (16 at most); its pause between requests,
+  // robots.txt's crawl delay (one at a time) and slowing down when it answers "too many requests" still apply
+  const chapterLanes = Math.max(1, Math.min(6, Number(run.concurrency) || 2));
+  const pageLanes = Number(run.pageConcurrency) > 0 ? Math.max(1, Math.min(8, Math.round(Number(run.pageConcurrency)))) : 0;
+  const siteLanes = s => Math.max(1, Math.min(4, Number(s.concurrency) || 2));
   const fetcherOf = id => {
     if (!fetchers.has(id)) {
       const s = run.sources[id] || {};
-      fetchers.set(id, createFetcher({ gapMs: Math.max(250, Number(s.gapMs) || 1000), parallel: Math.max(1, Math.min(4, Number(s.concurrency) || 2)), allowLocal: Boolean(run.allowLocal),
+      fetchers.set(id, createFetcher({ gapMs: Math.max(250, Number(s.gapMs) || 1000), parallel: pageLanes ? Math.min(16, Math.max(siteLanes(s), chapterLanes * pageLanes)) : siteLanes(s), allowLocal: Boolean(run.allowLocal),
         access: Object.assign({ home: s.baseUrl || '' }, s.access || {}) }));
     }
     return fetchers.get(id);
@@ -109,7 +131,7 @@ function main() {
     const n = copy.images.length, todo = [];
     for (let i = 0; i < n; i++) if (!copy.pages[i]) todo.push(i);
     let fail = null, got = n - todo.length;
-    const lanes = Math.max(1, Math.min(4, Number(copy.src.concurrency) || 2));
+    const lanes = pageLanes || siteLanes(copy.src);
     await Promise.all(Array.from({ length: Math.min(lanes, todo.length) }, async () => {
       while (todo.length && !fail) {
         const i = todo.shift();
@@ -165,6 +187,7 @@ function main() {
       const failed = why => { notes.push(`${name}: ${why}`); if (!stopping) log(`${label}: ${name} failed: ${why}${next ? `; changing to ${next}` : '; no other site to try'}`); };
       if (!copy.ok) { if (copy.locked) anyLocked = true; failed(copy.locked ? `locked (${copy.note})` : copy.note); continue; }
       const r = await allPages(copy, label);
+      if (cancelling) break; // (cancelled meanwhile: not saved, even if every page came in)
       if (!r.ok) { failed(r.note); continue; }
       try {
         const bytes = writeCbz(ch.file, copy.pages, Object.assign({}, ch.meta || {}, { number: ch.n, title: ch.t, volume: ch.v, language: ch.l, web: copy.link.u, notes: `Downloaded by Thoth from ${name}` }));
@@ -193,26 +216,35 @@ function main() {
     log(run.chapters.length ? `${run.chapters.length} chapter(s) to download (worked out in ${Math.round((Date.now() - t0) / 100) / 10} s)` : 'nothing new to download');
     save();
   }
-  log(`download run of "${run.jobName}": ${run.chapters.length} chapter(s), ${run.concurrency} at a time, ${run.mode === 'quality' ? 'best quality' : 'in the job\'s source order'} (pid ${process.pid})`);
+  log(`download run of "${run.jobName}": ${run.chapters.length} chapter(s), ${chapterLanes} at a time, ${pageLanes ? `${pageLanes} page(s) at once each` : 'pages as many at once as each site allows'}, ${run.mode === 'quality' ? 'best quality' : 'in the job\'s source order'} (pid ${process.pid})`);
   const queue = run.chapters.slice();
-  const lanes = Math.max(1, Math.min(6, Number(run.concurrency) || 2));
-  return Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, async () => {
-    while (queue.length && !stopping) {
-      const ch = queue.shift();
-      try { await chapter(ch); } catch (e) { log(`${ch.workTitle} ch. ${ch.n}: failed: ${bugOf(e)}`); prog.done++; prog.failed++; }
-    }
-  })).then(() => {
-    if (prog.error) { prog.status = 'failed'; return; } // (couldn't work out what to download)
-    prog.status = stopping ? 'stopped' : 'done';
-    log(`${prog.status}: ${prog.ok} downloaded, ${prog.failed} failed, ${prog.locked} locked${stopping ? `, ${prog.total - prog.done} not started` : ''}`);
-  }, e => { prog.status = 'failed'; prog.error = e.message; log('failed:', bugOf(e)); }).finally(() => {
+  function summary() {
+    const notStarted = Math.max(0, prog.total - prog.done - (cancelling ? prog.discarded || 0 : 0));
+    log(`${prog.status}: ${prog.ok} downloaded, ${prog.failed} failed, ${prog.locked} locked${cancelling ? `, ${prog.discarded || 0} dropped (cancelled), ${notStarted} not started` : stopping ? `, ${notStarted} not started` : ''}`);
+  }
+  let finished = false;
+  function finish() {
+    if (finished) return;
+    finished = true;
     clearInterval(beat);
     for (const f of fetchers.values()) f.stop();
     prog.current = []; prog.finishedAt = new Date().toISOString();
     saveState(); save();
     fs.rmSync(path.join(dir, 'stop'), { force: true });
+    fs.rmSync(path.join(dir, 'cancel'), { force: true });
     process.exit(0);
-  });
+  }
+  return Promise.all(Array.from({ length: Math.min(chapterLanes, queue.length) }, async () => {
+    while (queue.length && !stopping) {
+      const ch = queue.shift();
+      try { await chapter(ch); } catch (e) { log(`${ch.workTitle} ch. ${ch.n}: failed: ${bugOf(e)}`); prog.done++; prog.failed++; }
+    }
+  })).then(() => {
+    if (finished) return;
+    if (prog.error) { prog.status = 'failed'; return; } // (couldn't work out what to download)
+    prog.status = stopping ? 'stopped' : 'done';
+    summary();
+  }, e => { prog.status = 'failed'; prog.error = e.message; log('failed:', bugOf(e)); }).finally(finish);
 }
 
 if (require.main === module) main();

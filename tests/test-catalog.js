@@ -632,6 +632,20 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     const back = (await call('GET', '/api/catalog?limit=50')).data.items;
     ok(back.find(it => it.key === blue.key).inLibrary && back.filter(it => it.inLibrary).length === 2 && !(await call('GET', `/api/catalog/in-library?series=${sid}`)).data.unmatched.length,
       '…and Undo matches them again');
+    // The external catalog as a metadata site (off by default): the library work gets the matched catalog work's
+    // metadata — no title search, no other site asked (all others turned off here)
+    const provs = (await call('GET', '/api/metadata/providers')).data.providers;
+    const before = (await call('GET', '/api/libraries')).data.libraries.find(l => l.id === L).metadata;
+    ok(provs.some(p => p.id === 'catalog' && p.catalog && !p.defaultOn) && !before.providers.find(p => p.id === 'catalog').enabled, 'the external catalog is a metadata site, off unless turned on');
+    await call('PATCH', `/api/libraries/${L}`, { metadata: { providers: provs.map(p => ({ id: p.id, enabled: p.id === 'catalog' })) } });
+    const rf = await call('POST', `/api/series/${sid}/metadata/refresh`, {});
+    const sv = rf.data && rf.data.series, md = (sv && sv.metadata) || {};
+    const mt = (md.matches || [])[0] || {};
+    const firstMatch = (await call('GET', `/api/catalog/in-library?series=${sid}`)).data.works[0];
+    ok(rf.status === 200 && (md.matches || []).length === 1 && mt.provider === 'catalog' && mt.id === firstMatch.key && /^http/.test(mt.url) && md.sources.genres === 'catalog' &&
+      (sv.genres || []).join('|') === 'Fantasy|Sci-Fi' && (!blue.cover || (md.cover && md.coverProvider === 'catalog')),
+      `with it on, a library work takes the matched catalog work's metadata (${mt.provider}: ${mt.title}; genres ${(sv.genres || []).join(', ')}; cover from it: ${md.cover})`);
+    await call('PATCH', `/api/libraries/${L}`, { metadata: before });
   }
   ok(blue.genres.join('|') === 'Fantasy|Sci-Fi' && blue.chapters === 4 && blue.lastChapter === '4', 'metadata read (genres with one name each, chapters, last chapter)');
   ok((await call('GET', '/api/catalog?inLibrary=no')).data.items.every(it => !it.inLibrary) && (await call('GET', `/api/catalog?source=${custom.id}`)).data.total === 2 && (await call('GET', '/api/catalog?q=luna')).data.items[0].title === 'Blue Moon',

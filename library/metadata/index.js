@@ -87,7 +87,7 @@ function providerList() {
   const k = keys();
   return folderSources().map(s => ({ id: s.id, name: s.name, kind: 'folder', folder: s.folder, match: s.match, types: [], defaultOn: true }))
     .concat(PROVIDERS.map(p => ({
-      id: p.id, name: p.name, kind: 'online', homepage: p.homepage, types: p.types, defaultOn: !p.defaultOff,
+      id: p.id, name: p.name, kind: 'online', catalog: Boolean(p.catalog), homepage: p.homepage, types: p.types, defaultOn: !p.defaultOff,
       needsKey: p.needsKey || null, optionalKey: p.optionalKey || null,
       keySet: Boolean((p.needsKey && k[p.needsKey]) || (p.optionalKey && k[p.optionalKey]))
     })));
@@ -330,6 +330,11 @@ function ownTitles(s) {
 // comparison counts), against the result's title and its alternative titles. The site is searched with the
 // main title first; if nothing matches well enough, with the next alternative titles (up to MAX_QUERIES
 // searches). `via` = the title whose search found it.
+// The external catalog's work matched with this library work (its own match: a site's link first, else titles;
+// "Not this work" respected) → its key, or null
+function catalogMatchOf(s) {
+  try { const w = require('../catalog').worksForSeries([s.id])[0]; return w ? w.key : null; } catch (e) { console.error('[metadata] catalog match:', e.message); return null; }
+}
 async function bestMatch(provider, titles, year) {
   if (!Array.isArray(titles)) titles = [titles];
   let best = null;
@@ -344,13 +349,20 @@ async function bestMatch(provider, titles, year) {
   return best;
 }
 
+// A cover the catalog's crawls saved already (the external catalog's works, or the same image address): not fetched again
+const keptCover = url => require('../catalog/coverfile').read(url).catch(() => null);
 async function downloadCover(seriesId, url) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'Thoth-Library-Server/1.0' }, signal: AbortSignal.timeout(30000) });
-  if (!res.ok) throw new Error(`cover download answered ${res.status}`);
-  const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+  let buf, type;
+  const kept = await keptCover(url);
+  if (kept) ({ buf, type } = kept);
+  else {
+    const res = await fetch(url, { headers: { 'User-Agent': 'Thoth-Library-Server/1.0' }, signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`cover download answered ${res.status}`);
+    type = (res.headers.get('content-type') || '').split(';')[0].trim();
+    buf = Buffer.from(await res.arrayBuffer());
+  }
   const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' }[type];
   if (!ext) throw new Error(`cover isn't an image (${type || 'unknown type'})`);
-  const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > MAX_COVER) throw new Error('cover is too large');
   fs.mkdirSync(COVERS_DIR, { recursive: true });
   for (const old of fs.readdirSync(COVERS_DIR).filter(f => f.startsWith(seriesId + '.'))) fs.rmSync(path.join(COVERS_DIR, old), { force: true });
@@ -489,7 +501,8 @@ function searchMoreCovers(s, { force = false } = {}) {
         const provider = BY_ID[pid];
         if (provider.needsKey && !keys()[provider.needsKey]) return;
         try {
-          const best = await Promise.race([bestMatch(provider, titles, year), new Promise(resolve => setTimeout(() => resolve(null), COVER_SEARCH_MS))]);
+          const best = provider.catalog ? (catalogMatchOf(s) ? await provider.fetch(catalogMatchOf(s)) : null)
+            : await Promise.race([bestMatch(provider, titles, year), new Promise(resolve => setTimeout(() => resolve(null), COVER_SEARCH_MS))]);
           if (best && best.cover && !have.has(pid)) found.push({ provider: pid, url: best.cover });
         } catch { /* that site is unavailable or busy; skip it */ }
       }))
@@ -554,6 +567,8 @@ async function fetchImage(url, { timeout = 20000 } = {}) {
   if (previewInflight.has(url)) return previewInflight.get(url);
   const job = (async () => {
     try {
+      const kept = await keptCover(url);
+      if (kept && IMAGE_TYPES[kept.type]) { previewCache.set(url, kept); return kept; }
       const res = await fetch(url, { headers: { 'User-Agent': 'Thoth-Library-Server/1.0' }, signal: AbortSignal.timeout(timeout) });
       const type = (res.headers.get('content-type') || '').split(';')[0].trim();
       if (!res.ok || !IMAGE_TYPES[type]) throw Object.assign(new Error('The site didn’t send an image'), { status: 502, code: 'coverDownloadFailed' });
@@ -754,6 +769,12 @@ async function refreshSeries(seriesId, cur, opts = {}) {
       try {
         let id, score = 1, via = null;
         if (lock) id = lock.id;
+        else if (provider.catalog) {
+          // (the external catalog: the work the catalog itself matched with this one, never a title search here)
+          id = catalogMatchOf(s);
+          if (!id) { said('no catalog work matched with this work'); return null; }
+          via = 'match';
+        }
         else if (linkId) { id = linkId; via = 'link'; }
         else {
           const best = await bestMatch(provider, titles, year);

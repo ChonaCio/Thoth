@@ -19,11 +19,14 @@ fs.writeFileSync(path.join(MEDIA, 'Moon Walk', 'Chapter 1.cbz'), makeZip([['p.pn
 const SITE_PORT = 3994, SITE = `http://127.0.0.1:${SITE_PORT}`;
 const hits = [];
 let outage = false;
+// Slow Sea's images: how many are being answered at once (most seen), and the ones held back (Cancel now)
+const slow = { now: 0, max: 0, hold: false, held: [] };
 // Site A: Moon Walk 1–4 (2: an error page instead of page 2; 3 and 4: premium), Star Road 1 (narrow pages)
 // Site B: Moon Walk 1–3, Star Road 1 (wide pages); its images on another "host" path that wants the browser's referer
 const WORKS = {
   a: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3, 4], premium: [3, 4] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] },
-    'sky-ship': { title: 'Sky Ship', chapters: [1, 2], premium: [] } }, // (its images fail while `outage` is on)
+    'sky-ship': { title: 'Sky Ship', chapters: [1, 2], premium: [] }, // (its images fail while `outage` is on)
+    'slow-sea': { title: 'Slow Sea', chapters: [1, 2], premium: [], pages: 6 } }, // (6 pages, each image answered after 1.2 s; held while `hold` is on)
   b: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3], premium: [] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] } }
 };
 const site = http.createServer((req, res) => {
@@ -40,12 +43,19 @@ const site = http.createServer((req, res) => {
   // Chapter pages: three page images in a reader area (lazy-loaded: data-src)
   if ((m = /^\/(a|b)\/w\/([\w-]+)\/(\d+)$/.exec(u.pathname))) {
     const [, s, slug, n] = m;
-    const imgs = [1, 2, 3].map(p => s === 'a' ? `/a/img/${slug}/${n}/${p}.png` : `/cdn/${slug}/${n}/${p}.png`);
+    const imgs = Array.from({ length: (WORKS[s][slug] || {}).pages || 3 }, (_, i) => i + 1).map(p => s === 'a' ? `/a/img/${slug}/${n}/${p}.png` : `/cdn/${slug}/${n}/${p}.png`);
     return send(200, `<div class="reading-content">${imgs.map(x => `<img src="/loading.gif" data-src="${x}">`).join('')}</div>`);
   }
   if ((m = /^\/a\/img\/([\w-]+)\/(\d+)\/(\d)\.png$/.exec(u.pathname))) {
     if (m[1] === 'moon-walk' && m[2] === '2' && m[3] === '2') return send(200, '<html>Image not found</html>'); // (served as HTML)
     if (m[1] === 'sky-ship' && outage) return send(404, 'gone for now'); // (a 5xx would be waited out at length)
+    if (m[1] === 'slow-sea') {
+      slow.now++; slow.max = Math.max(slow.max, slow.now);
+      const body = png(120, 170, [30, 20 * Number(m[3]), 150], Number(m[2]) * 10 + Number(m[3]));
+      if (slow.hold) return slow.held.push(() => { slow.now--; send(404, 'gone'); });
+      // (slow enough for several to overlap: the fetcher starts requests to a site at least 150 ms apart)
+      return setTimeout(() => { slow.now--; send(200, body, 'image/png'); }, 1200);
+    }
     return send(200, png(120, 170, [200, 20 * Number(m[3]), 20], Number(m[2]) * 10 + Number(m[3])), 'image/png');
   }
   if ((m = /^\/cdn\/([\w-]+)\/(\d+)\/(\d)\.png$/.exec(u.pathname))) {
@@ -211,7 +221,7 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   const marked = (await call('GET', '/api/catalog?q=star%20road')).data.items[0];
   ok(marked.inJobs && marked.inJobs.map(j => j.name).sort().join() === 'Best,Other', `catalog works carry the jobs they are in (${marked.inJobs && marked.inJobs.map(j => j.name).join(', ')})`);
   const both = (await call('GET', `/api/catalog?sources=${A.id},${B.id}&limit=50`)).data, onlyB = (await call('GET', `/api/catalog?sources=${B.id}&limit=50`)).data;
-  ok(both.total === 3 && onlyB.total === 2 && onlyB.items.every(it => it.sources.some(s => s.sourceId === B.id)), 'the works of several sites at once (sources=a,b)');
+  ok(both.total === 4 && onlyB.total === 2 && onlyB.items.every(it => it.sources.some(s => s.sourceId === B.id)), 'the works of several sites at once (sources=a,b)');
   // (planning happens in the run's own process: its phase is reported)
   const prog = JSON.parse(fs.readFileSync(path.join(DATA, 'downloads', other.id, 'progress.json'), 'utf8'));
   ok(prog.phase === 'downloading' && prog.total === 0 && prog.status === 'done', 'the run worked out what to download in its own process (nothing, here)');
@@ -242,6 +252,40 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
       `the job's failed chapters retried: both downloaded now (${JSON.stringify(f3.counts)}); the run is a task of its own ("${rt && rt.title}")`);
     ok((await call('POST', `/api/downloads/jobs/${fj.id}/retry`, { run: true })).data.retried === 0, 'nothing failed: nothing retried, no run started');
     await call('DELETE', `/api/downloads/jobs/${fj.id}`);
+  }
+
+  // ---- page images at once per chapter; Cancel now drops the chapters being downloaded ----
+  {
+    const seaKey = (await call('GET', '/api/catalog?q=slow%20sea')).data.items[0].key;
+    const pj = (await call('POST', '/api/downloads/jobs', { name: 'Pages', libraryId: L, sourceOrder: [A.id], works: [seaKey], concurrency: 1, pageConcurrency: 6, maxChapter: 1, schedule: { type: 'manual' } })).data.job;
+    ok(pj.pageConcurrency === 6 && (await call('GET', '/api/downloads/jobs')).data.jobs.find(j => j.id === pj.id).pageConcurrency === 6, 'a job keeps its page images at once per chapter (6)');
+    slow.max = 0;
+    await call('POST', `/api/downloads/jobs/${pj.id}/run`, {});
+    const p1 = await finished(pj.id);
+    const pt = ((await call('GET', '/api/tasks')).data.recent || []).find(x => x.kind === 'download' && /"Pages"/.test(x.title));
+    const pl = pt ? ((await call('GET', `/api/tasks/${pt.id}?lines=50`)).data.task.lines || []).find(l => /download run of/.test(l)) : '';
+    // (the site's own setting is 2 at once: with the job's 6, more of one chapter's pages are asked for together)
+    ok(p1.counts.done === 1 && slow.max > 2 && slow.max <= 6 && fs.existsSync(path.join(MEDIA, 'Slow Sea', 'Chapter 1.cbz')) && /6 page\(s\) at once each/.test(pl),
+      `one chapter's 6 pages fetched up to ${slow.max} at once (the site's own setting: 2) (${pl})`);
+    await call('DELETE', `/api/downloads/jobs/${pj.id}`);
+
+    slow.hold = true; slow.held.length = 0;
+    const cj = (await call('POST', '/api/downloads/jobs', { name: 'Cancel', libraryId: L, sourceOrder: [A.id], works: [seaKey], pageConcurrency: 6, minChapter: 2, schedule: { type: 'manual' } })).data.job;
+    await call('POST', `/api/downloads/jobs/${cj.id}/run`, {});
+    await until(async () => slow.held.length >= 3, 30000);
+    const t0 = Date.now();
+    const st = (await call('POST', `/api/downloads/jobs/${cj.id}/stop`, { force: true })).data;
+    const running = (await call('GET', `/api/downloads/jobs/${cj.id}`)).data.job.run;
+    const c1 = await until(async () => { const j = (await call('GET', `/api/downloads/jobs/${cj.id}`)).data.job; return !j.run && j.lastRunAt && j; }, 15000);
+    const took = Date.now() - t0;
+    const chs = (await call('GET', `/api/downloads/jobs/${cj.id}/work?key=${encodeURIComponent(seaKey)}`)).data.work.versions[0].chapters;
+    const files = fs.readdirSync(path.join(MEDIA, 'Slow Sea'));
+    const ct = ((await call('GET', '/api/tasks')).data.recent || []).find(x => x.kind === 'download' && /"Cancel"/.test(x.title));
+    ok(st.stopped && running && running.cancelling && took < 8000 && chs.find(c => String(c.n) === '2').status === 'pending' && files.join() === 'Chapter 1.cbz' &&
+      /cancelled: 1 chapter\(s\) being downloaded dropped/.test(c1.lastStatus) && ct && ct.status === 'stopped',
+      `Cancel now: the run ends at once (${took} ms; its requests still unanswered), the chapter being downloaded is dropped — no file, not marked failed (${files.join(', ')}; "${c1.lastStatus}")`);
+    slow.hold = false; slow.held.splice(0).forEach(f => f());
+    await call('DELETE', `/api/downloads/jobs/${cj.id}`);
   }
 
   // ---- editing, removing ----
