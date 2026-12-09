@@ -574,6 +574,12 @@
           '<div class="field"><label for="set-lang">' + esc(t('menu.language')) + '</label><select id="set-lang" class="select">' +
             Object.keys(LANGUAGES).map(function (c) { return '<option value="' + c + '"' + (c === state.lang ? ' selected' : '') + '>' + LANGUAGES[c] + '</option>'; }).join('') +
           '</select></div>' +
+          // The reader's page size to start with (the reader's own choice for a work, once made, still wins)
+          '<div class="field"><label for="set-page-fit">' + esc(t('set.pageFit')) + '</label><select id="set-page-fit" class="select">' +
+            [['auto', 'set.pageFitAuto'], ['screen', 'reader.fitScreen'], ['width', 'reader.fitWidth'], ['height', 'reader.fitHeight'], ['original', 'reader.fitOriginal']].map(function (f) {
+              return '<option value="' + f[0] + '"' + (f[0] === ((state.user && state.user.pageFit) || 'auto') ? ' selected' : '') + '>' + esc(t(f[1])) + '</option>';
+            }).join('') +
+          '</select><p class="field__help">' + esc(t('set.pageFitHelp')) + '</p></div>' +
           '<button class="btn btn--outline btn--pill" data-action="edit-profile">' + esc(t('menu.editProfile')) + '</button>' +
         '</section></div>';
     } else if (route === 'updates') {
@@ -1083,6 +1089,10 @@
     $('#content').addEventListener('change', function (e) {
       if (e.target.id === 'set-theme') { setPref('theme', e.target.value); toast(t('toast.theme')); }
       if (e.target.id === 'set-lang') { setPref('lang', e.target.value); toast(t('toast.lang')); }
+      if (e.target.id === 'set-page-fit') {
+        var fit = e.target.value;
+        Store.updateMe({ pageFit: fit }).then(function (r) { state.user = r.user; toast(t('toast.pageFit')); }).catch(function (err) { toast(errMsg(err)); });
+      }
       if (e.target.id === 'signup-toggle') onSignupToggle(e.target);
     });
 

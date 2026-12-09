@@ -198,7 +198,7 @@ function computeSeriesMeta(s) {
     // Chapter order on the work page: the work's own setting > the library default
     bookOrder: BOOK_ORDERS.includes(overrides.bookOrder) ? overrides.bookOrder : defaults.bookOrder,
     // Which cover to show: 'file' (first page), 'metadata' (downloaded) or null (library setting decides)
-    coverChoice: ['file', 'metadata'].includes(overrides.cover) ? overrides.cover : null,
+    coverChoice: ['file', 'metadata', 'folder'].includes(overrides.cover) ? overrides.cover : null,
     // Genres and tags: combined from every source (folder sources, files, online sites), one name each
     // ("Sci Fi" = "Science Fiction" = "Sci-Fi"); an administrator's list replaces them
     ...combinedTerms(overrides, [local, filled(s.meta), online]),
@@ -472,10 +472,11 @@ function metadataCover(s) {
 }
 // The work folder's own cover image (cover.jpg, cover.webp… found by the scan): used when the work's cover doesn't
 // come from metadata, before its first page. { file (absolute path), version, source: 'folder' } or null
-function folderCover(s) {
+// (any: the image whatever the work's cover choice — the Edit dialog's cover picker)
+function folderCover(s, { any = false } = {}) {
   const fc = s.folderCover, lib = db.libraries[s.libraryId];
   if (!fc || !fc.name || s.oneshot || !lib || s.relPath == null) return null;
-  if ((s.overrides || {}).cover === 'file') return null; // (the first page chosen in the Edit dialog)
+  if (!any && (s.overrides || {}).cover === 'file') return null; // (the first page chosen in the Edit dialog)
   const root = path.resolve(lib.root), file = path.resolve(root, s.relPath, fc.name);
   if (!file.startsWith(root + path.sep)) return null;
   // (version: changes with the file's date, size or name — a cover.png swapped for a cover.webp in the same second)
@@ -488,6 +489,7 @@ function coverFromMetadata(s) {
   if (s.customCover && s.customCover.file) return true;
   const choice = (s.overrides || {}).cover; // the work's own choice wins
   if (choice === 'metadata') return true;
+  if (choice === 'folder') return !folderCover(s); // (the folder's image chosen; the metadata cover only if it's gone)
   if (choice === 'file') return !(booksBySeries.get(s.id) || []).some(b => b.format === 'cbz' && b.pageCount);
   const mode = ((db.libraries[s.libraryId] || {}).metadata || {}).cover || 'missing';
   if (mode === 'never') return false;

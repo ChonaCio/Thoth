@@ -5113,7 +5113,7 @@
     return '/api/series/' + s.id + '/cover-candidate?id=' + encodeURIComponent(c.id) + '&v=' + (s.coverV || 0);
   }
   function coverCaption(c) {
-    return c.kind === 'auto' ? t('cover.auto') : c.kind === 'file' ? t('cover.firstPage')
+    return c.kind === 'auto' ? t('cover.auto') : c.kind === 'file' ? t('cover.firstPage') : c.kind === 'folder' ? t('cover.folder', { name: c.name })
       : c.kind === 'downloaded' ? (c.provider ? t('cover.downloaded', { name: providerName(c.provider) }) : t('cover.downloadedPlain'))
       : c.kind === 'online' ? (/^web:/.test(c.provider) ? c.provider.slice(4) : providerName(c.provider))
       : c.kind === 'local' ? c.sourceName + ' · ' + c.rel : c.kind === 'custom' ? t('cover.custom') : t('cover.uploaded');

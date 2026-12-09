@@ -522,6 +522,9 @@ async function coverCandidates(s, { search = false, force = false } = {}) {
   const out = [{ id: 'auto', kind: 'auto' }];
   const firstPage = store.booksOf(s.id).find(b => b.format === 'cbz' && b.pageCount);
   if (firstPage) out.push({ id: 'file', kind: 'file', bookId: firstPage.id });
+  // The image named "cover" in the work's folder (cover.jpg, cover.webp…), found by the scan
+  const own = store.folderCover(s, { any: true });
+  if (own) out.push({ id: 'folder', kind: 'folder', name: path.basename(own.file), version: own.version });
   const p = s.provider || {};
   if (p.coverFile) out.push({ id: 'downloaded', kind: 'downloaded', provider: p.coverProvider || null });
   const seen = new Set();
@@ -534,13 +537,14 @@ async function coverCandidates(s, { search = false, force = false } = {}) {
   if (s.customCover) out.push({ id: 'custom', kind: 'custom', from: s.customCover.from });
   // Which one is in use now
   const o = s.overrides || {};
-  const current = s.customCover ? 'custom' : o.cover === 'file' ? 'file' : o.cover === 'metadata' ? 'downloaded' : 'auto';
+  const current = s.customCover ? 'custom' : o.cover === 'file' ? 'file' : o.cover === 'metadata' ? 'downloaded' : o.cover === 'folder' && own ? 'folder' : 'auto';
   return { current, candidates: out, searchedAt: (s.provider && s.provider.coverSearchAt) || null };
 }
 // The file behind a candidate that lives on this server (for previews): downloaded, custom, local
 function candidateFile(s, id) {
   if (id === 'downloaded' && s.provider && s.provider.coverFile) return path.join(COVERS_DIR, s.provider.coverFile);
   if (id === 'custom' && s.customCover) return path.join(COVERS_DIR, s.customCover.file);
+  if (id === 'folder') { const own = store.folderCover(s, { any: true }); return own ? own.file : null; }
   const m = /^local:([\w-]+):(.+)$/.exec(id || '');
   if (m) {
     const src = db.metadataSources[m[1]];
@@ -668,9 +672,9 @@ async function chooseCover(s, { choice, upload }) {
   const c = candidates.find(x => x.id === choice);
   if (!c) throw Object.assign(new Error('Unknown cover'), { status: 400, code: 'invalid' });
   if (c.kind === 'custom') return; // keep it
-  if (c.kind === 'auto' || c.kind === 'file' || c.kind === 'downloaded') {
+  if (c.kind === 'auto' || c.kind === 'file' || c.kind === 'downloaded' || c.kind === 'folder') {
     removeCustomCover(s);
-    if (c.kind === 'auto') delete o.cover; else o.cover = c.kind === 'file' ? 'file' : 'metadata';
+    if (c.kind === 'auto') delete o.cover; else o.cover = c.kind === 'file' ? 'file' : c.kind === 'folder' ? 'folder' : 'metadata';
     store.saveLibrary();
     return;
   }

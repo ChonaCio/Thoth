@@ -84,7 +84,8 @@ No dependencies — plain HTML/CSS/JS plus a small Node server (Node.js 18+).
   changeable per work; readers can flip the order on the page, remembered per work). A one-shot shows
   its **pages** instead, each opening the reader at that page.
 - **Reader**: left to right, right to left (manga) and continuous (vertical scroll, webtoon); fit to screen, width,
-  height or original size; keyboard, tap zones, swipe and a page slider; preloads upcoming pages; saves
+  height or original size (each user picks the **default page size** in Settings — automatic is fit width when
+  scrolling, fit screen when turning pages; a size picked in the reader is remembered per work); keyboard, tap zones, swipe and a page slider; preloads upcoming pages; saves
   your page as you read and offers the next book at the end. The **default reading mode** is set per library
   (or automatic from the files/metadata) and per work; a mode picked in the reader is remembered per work
   in that browser until an administrator changes the default.
@@ -324,7 +325,8 @@ order them with the arrows.
   library setting, first page, or downloaded cover. *Update metadata* also downloads covers still missing for
   matched works. The work page says where its cover came from. A work whose cover doesn't come from metadata uses
   the image named `cover` in its folder (`cover.jpg`, `cover.webp`, `Cover.png`…) when there is one, before its
-  first page; the next scan picks up a new or changed one.
+  first page; the next scan picks up a new or changed one. The Edit dialog's cover picker offers it too (*Folder
+  image*), so a work can use it even when it has a downloaded cover.
 - **Rate limits.** Lookups run inside the web server, several works at once (Server settings, default 3), with
   a pause between requests to the same site and automatic retries when a site says "too many requests" (and one
   retry when a connection fails). A big

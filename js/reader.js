@@ -29,8 +29,15 @@
     // reader is remembered, until an administrator changes the default (p.base = the default it was picked against).
     var def = series.readingDirection || 'ltr';
     var mode = MODES.indexOf(p.mode) !== -1 && (p.base === undefined || p.base === def) ? p.mode : def;
-    var fit = FITS.indexOf(p.fit) !== -1 && mode === p.mode ? p.fit : (mode === 'vertical' ? 'width' : 'screen');
+    var fit = FITS.indexOf(p.fit) !== -1 && mode === p.mode ? p.fit : defaultFit(mode);
     return { mode: mode, fit: fit };
+  }
+  // The page size to start with: the user's default (Settings → Default page size), else fit width when scrolling
+  // down and fit screen when turning pages
+  function defaultFit(mode) {
+    var user = A().state && A().state.user;
+    var own = user && user.pageFit;
+    return FITS.indexOf(own) !== -1 ? own : (mode === 'vertical' ? 'width' : 'screen');
   }
   function savePrefs() {
     try { localStorage.setItem('thoth.reader.' + st.series.id, JSON.stringify({ mode: st.mode, fit: st.fit, base: st.series.readingDirection || 'ltr' })); } catch (e) { /* ignore */ }

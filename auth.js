@@ -16,6 +16,8 @@ const MAX_AVATAR = 400 * 1024;
 const COLORS = ['#1a73e8', '#e8710a', '#188038', '#d93025', '#9334e6', '#007b83', '#c5221f', '#5f6368'];
 const THEMES = ['system', 'light', 'dark'];
 const LANGS = ['en', 'es', 'fr', 'de', 'pt'];
+// The reader's page size to start with ('auto': fit width when scrolling down, fit screen when turning pages)
+const PAGE_FITS = ['auto', 'screen', 'width', 'height', 'original'];
 const ROLES = ['admin', 'user'];
 
 /* ---------------- storage ---------------- */
@@ -197,6 +199,10 @@ function applyProfile(target, body) {
   if ('lang' in body) {
     if (!LANGS.includes(body.lang)) throw httpError(400, 'invalid', 'Invalid language.');
     target.lang = body.lang;
+  }
+  if ('pageFit' in body) {
+    if (!PAGE_FITS.includes(body.pageFit)) throw httpError(400, 'invalid', 'Invalid page size.');
+    target.pageFit = body.pageFit;
   }
 }
 

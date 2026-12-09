@@ -63,6 +63,9 @@ function ok(cond, name) { assert(cond, name); passed++; console.log('  ✓', nam
   ok((await call('GET', '/api/version', null, alice)).status === 200, 'admin can see updates');
   r = await call('PATCH', '/api/me', { displayName: 'Bobby', theme: 'dark', lang: 'es' }, bob);
   ok(r.status === 200 && r.data.user.displayName === 'Bobby' && r.data.user.lang === 'es', 'user edits own profile and prefs');
+  r = await call('PATCH', '/api/me', { pageFit: 'height' }, bob);
+  const badFit = await call('PATCH', '/api/me', { pageFit: 'huge' }, bob);
+  ok(r.status === 200 && r.data.user.pageFit === 'height' && badFit.status === 400 && (await call('GET', '/api/session', null, bob)).data.user.pageFit === 'height', 'default page size saved for the user (an unknown size refused)');
   r = await call('PATCH', '/api/me', { role: 'admin' }, bob);
   ok(r.status === 200 && r.data.user.role === 'user', 'user cannot make themselves admin via profile');
   r = await call('PATCH', '/api/me', { avatar: 'javascript:alert(1)' }, bob);

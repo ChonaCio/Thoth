@@ -235,6 +235,17 @@ const scanned = async id => until(async () => { const l = (await call('GET', '/a
   await call('POST', `/api/libraries/${LA}/scan`, {});
   await until(async () => { const s = (await call('GET', `/api/series/${covered.id}`)).data.series; return s.coverSource === 'folder' && s.coverV !== cs.coverV; });
   ok(true, 'a changed cover file (Cover.WEBP) is picked up by the next scan');
+  // The Edit dialog's cover picker offers it, and it can be chosen (or the first page instead)
+  const picks = (await call('GET', `/api/series/${covered.id}/covers`)).data;
+  const fc = picks.candidates.find(c => c.kind === 'folder');
+  ok(fc && fc.id === 'folder' && fc.name === 'Cover.WEBP' && picks.current === 'auto', 'the cover picker offers the folder’s image (Cover.WEBP)');
+  const prev = await fetch(`${BASE}/api/series/${covered.id}/cover-candidate?id=folder`, { headers: { Cookie: cookie } });
+  ok(prev.status === 200 && Buffer.from(await prev.arrayBuffer()).equals(coverBytes), 'its preview is the folder’s image');
+  const asFile = (await call('POST', `/api/series/${covered.id}/cover`, { choice: 'file' })).data.series;
+  ok(asFile.coverSource === 'file', 'choosing the first page uses it instead');
+  const asFolder = (await call('POST', `/api/series/${covered.id}/cover`, { choice: 'folder' })).data.series;
+  ok(asFolder.coverSource === 'folder' && (await call('GET', `/api/series/${covered.id}/covers`)).data.current === 'folder', 'choosing the folder’s image brings it back (and the picker says so)');
+  ok((await call('POST', `/api/series/${regular.id}/cover`, { choice: 'folder' })).status === 400, 'a work without a folder image can’t choose one');
 
   // ---- File management → Work folders: folders named the downloads' way ----
   book(path.join(A, 'lone_wolf [Colored]', 'Chapter 1.cbz')); book(path.join(A, 'Lone_Wolf', 'Chapter 1.cbz'));

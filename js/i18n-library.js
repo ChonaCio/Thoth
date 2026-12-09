@@ -1517,6 +1517,7 @@
     'src.edit': 'Your edit', 'src.folder': 'From {name}', 'src.files': 'From the files (ComicInfo.xml)', 'src.online': 'From {name}', 'src.books': 'From its books',
     'cover.help': 'Pick any image found for this work, or upload one. A picked image is saved as the work’s own cover.',
     'cover.auto': 'Automatic', 'cover.firstPage': 'First page', 'cover.downloaded': 'Downloaded ({name})', 'cover.custom': 'Current own cover', 'cover.uploaded': 'Uploaded image',
+    'cover.folder': "Folder image ({name})",
     'cover.upload': 'Upload image', 'cover.downloadedPlain': 'Downloaded', 'edit.commas': 'Separate with commas.', 'cover.searching': 'Looking for more covers on the metadata sites…', 'err.notAnImage': 'That file isn’t an image.', 'err.coverDownloadFailed': 'The site didn’t send that image. Try another one.'
   });
   add('es', {
@@ -1525,6 +1526,7 @@
     'src.edit': 'Tu edición', 'src.folder': 'De {name}', 'src.files': 'De los archivos (ComicInfo.xml)', 'src.online': 'De {name}', 'src.books': 'De sus libros',
     'cover.help': 'Elige cualquier imagen encontrada para esta obra o sube una. La imagen elegida se guarda como portada propia de la obra.',
     'cover.auto': 'Automática', 'cover.firstPage': 'Primera página', 'cover.downloaded': 'Descargada ({name})', 'cover.custom': 'Portada propia actual', 'cover.uploaded': 'Imagen subida',
+    'cover.folder': "Imagen de la carpeta ({name})",
     'cover.upload': 'Subir imagen', 'cover.downloadedPlain': 'Descargada', 'edit.commas': 'Separa con comas.', 'cover.searching': 'Buscando más portadas en los sitios de metadatos…', 'err.notAnImage': 'Ese archivo no es una imagen.', 'err.coverDownloadFailed': 'El sitio no envió esa imagen. Prueba otra.'
   });
   add('fr', {
@@ -1533,6 +1535,7 @@
     'src.edit': 'Votre modification', 'src.folder': 'Depuis {name}', 'src.files': 'Depuis les fichiers (ComicInfo.xml)', 'src.online': 'Depuis {name}', 'src.books': 'Depuis ses livres',
     'cover.help': 'Choisissez une image trouvée pour cette œuvre ou envoyez-en une. L’image choisie devient la couverture propre de l’œuvre.',
     'cover.auto': 'Automatique', 'cover.firstPage': 'Première page', 'cover.downloaded': 'Téléchargée ({name})', 'cover.custom': 'Couverture propre actuelle', 'cover.uploaded': 'Image envoyée',
+    'cover.folder': "Image du dossier ({name})",
     'cover.upload': 'Envoyer une image', 'cover.downloadedPlain': 'Téléchargée', 'edit.commas': 'Séparez par des virgules.', 'cover.searching': 'Recherche d’autres couvertures sur les sites de métadonnées…', 'err.notAnImage': 'Ce fichier n’est pas une image.', 'err.coverDownloadFailed': 'Le site n’a pas envoyé cette image. Essayez-en une autre.'
   });
   add('de', {
@@ -1541,6 +1544,7 @@
     'src.edit': 'Deine Änderung', 'src.folder': 'Aus {name}', 'src.files': 'Aus den Dateien (ComicInfo.xml)', 'src.online': 'Von {name}', 'src.books': 'Aus seinen Büchern',
     'cover.help': 'Wähle ein für dieses Werk gefundenes Bild oder lade eines hoch. Das gewählte Bild wird als eigenes Cover des Werks gespeichert.',
     'cover.auto': 'Automatisch', 'cover.firstPage': 'Erste Seite', 'cover.downloaded': 'Heruntergeladen ({name})', 'cover.custom': 'Aktuelles eigenes Cover', 'cover.uploaded': 'Hochgeladenes Bild',
+    'cover.folder': "Bild im Ordner ({name})",
     'cover.upload': 'Bild hochladen', 'cover.downloadedPlain': 'Heruntergeladen', 'edit.commas': 'Mit Kommas trennen.', 'cover.searching': 'Weitere Cover auf den Metadaten-Seiten werden gesucht…', 'err.notAnImage': 'Diese Datei ist kein Bild.', 'err.coverDownloadFailed': 'Die Seite hat dieses Bild nicht geliefert. Versuche ein anderes.'
   });
   add('pt', {
@@ -1549,6 +1553,7 @@
     'src.edit': 'Sua edição', 'src.folder': 'De {name}', 'src.files': 'Dos arquivos (ComicInfo.xml)', 'src.online': 'De {name}', 'src.books': 'Dos seus livros',
     'cover.help': 'Escolha qualquer imagem encontrada para esta obra ou envie uma. A imagem escolhida vira a capa própria da obra.',
     'cover.auto': 'Automática', 'cover.firstPage': 'Primeira página', 'cover.downloaded': 'Baixada ({name})', 'cover.custom': 'Capa própria atual', 'cover.uploaded': 'Imagem enviada',
+    'cover.folder': "Imagem da pasta ({name})",
     'cover.upload': 'Enviar imagem', 'cover.downloadedPlain': 'Baixada', 'edit.commas': 'Separe com vírgulas.', 'cover.searching': 'Procurando mais capas nos sites de metadados…', 'err.notAnImage': 'Esse arquivo não é uma imagem.', 'err.coverDownloadFailed': 'O site não enviou essa imagem. Tente outra.'
   });
   add('en', {
