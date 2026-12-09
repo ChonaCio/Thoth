@@ -809,6 +809,14 @@ async function handle(ctx) {
       const img = await media.imageFile(cover.file, cover.version, etag);
       if (img) { await sendImage(req, res, img.buf, img.type, img.etag); return true; }
     }
+    // The work folder's own cover image (cover.jpg, cover.webp…), when the cover doesn't come from metadata
+    const own = !store.coverFromMetadata(s) && store.folderCover(s);
+    if (own) {
+      const etag = `"${s.id}-folder-${own.version}"`;
+      if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag }); res.end(); return true; }
+      const img = await media.imageFile(own.file, own.version, etag).catch(() => null);
+      if (img) { await sendImage(req, res, img.buf, img.type, img.etag); return true; }
+    }
     const cover = store.booksOf(s.id).find(b => b.format === 'cbz' && b.pageCount);
     if (!cover) throw httpError(404, 'noCover');
     await sendBookCover(req, res, cover);
@@ -1085,6 +1093,19 @@ async function handle(ctx) {
     if (!sources.length || sources.some(id => !db.series[id])) throw httpError(400, 'invalid');
     // deleteSources: the other works' folders are deleted afterwards, with the chapters the kept work already had
     const job = rename.enqueue({ target: t.id, sources, deleteSources: body.deleteSources === true }, { kind: 'merge', metadata, by: user.username, onDone: fileJobDone(user.username, `merged ${sources.length} work(s) into "${store.seriesMeta(t).title}"`) });
+    if (q.get('wait') === '1') return send(200, await rename.waitFor(job.id));
+    return send(202, { job });
+  }
+  // GET /api/files/folders?library=<id|all> → work folders whose names differ from the downloads' naming ("Title",
+  //   "Title (Colored)"); capital-letter-only differences aren't listed
+  // POST /api/files/folders { items: [{ seriesId, toName }] } or { all: true, library, exclude: [seriesId] } → 202 { job }
+  if (p === '/api/files/folders' && method === 'GET') { requireAdmin(); return send(200, rename.folderPreview(q.get('library') || 'all')); }
+  if (p === '/api/files/folders' && method === 'POST') {
+    requireAdmin();
+    const picks = body.all
+      ? { all: true, library: typeof body.library === 'string' ? body.library : 'all', exclude: (Array.isArray(body.exclude) ? body.exclude : []).filter(x => typeof x === 'string').slice(0, 200000) }
+      : (Array.isArray(body.items) ? body.items : []).slice(0, 200000).filter(x => x && typeof x.seriesId === 'string' && typeof x.toName === 'string');
+    const job = rename.enqueue(picks, { kind: 'folders', metadata, by: user.username, onDone: fileJobDone(user.username, 'renamed work folders') });
     if (q.get('wait') === '1') return send(200, await rename.waitFor(job.id));
     return send(202, { job });
   }

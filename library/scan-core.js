@@ -12,6 +12,10 @@ const IMAGE_TYPES = {
   '.gif': 'image/gif', '.avif': 'image/avif', '.bmp': 'image/bmp', '.jxl': 'image/jxl'
 };
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+// A work folder's own cover: "cover.jpg", "Cover.webp"… (used when the work has no metadata cover)
+const COVER_FILE = /^cover\.(jpe?g|png|webp|gif|avif|bmp)$/i;
+const COVER_PREF = ['.jpg', '.jpeg', '.png', '.webp', '.avif', '.gif', '.bmp'];
+const INDEX_VERSION = 2;
 
 // Image pages of a CBZ, in reading (natural name) order, plus its ComicInfo.xml entry if any
 async function listImages(file) {
@@ -106,11 +110,13 @@ async function mapLimit(items, limit, fn) {
  * onProgress(filesSeen)
  */
 async function listFiles(root, onProgress, opts = {}) {
-  const prev = opts.prev && opts.prev.version === 1 && opts.prev.root === root ? opts.prev.dirs : null;
+  // (version 2: folders' cover images are listed too; an older index is read again in full once)
+  const prev = opts.prev && opts.prev.version === INDEX_VERSION && opts.prev.root === root ? opts.prev.dirs : null;
   const quick = Boolean(opts.quick && prev);
   // unreadDirs: folders (or folders with files) that couldn't be read this time, other than gone — a network share
   // hiccup: what the library has under them is kept, not taken for removed
-  const dirs = {}, files = [], unsupported = [], errors = [], unreadDirs = [];
+  // covers: relDir → [name, size, modified] of the folder's cover image
+  const dirs = {}, files = [], unsupported = [], errors = [], unreadDirs = [], covers = {};
   const gone = e => e && (e.code === 'ENOENT' || e.code === 'ENOTDIR');
   let seen = 0, dirsReused = 0, filesChecked = 0;
   const join = (rel, name) => (rel ? path.join(rel, name) : name);
@@ -129,6 +135,7 @@ async function listFiles(root, onProgress, opts = {}) {
       // Unchanged folder: same files as last time
       dirs[rel] = old;
       dirsReused++;
+      if (old.cover) covers[rel] = old.cover;
       for (const [name, size, modified] of old.files) files.push({ rel: join(rel, name), size, fileModified: modified });
       for (const name of old.unsupported || []) unsupported.push(join(rel, name));
       tick(old.files.length);
@@ -143,7 +150,7 @@ async function listFiles(root, onProgress, opts = {}) {
       return;
     }
     const entry = { mtimeMs: st.mtimeMs, files: [], dirs: [], unsupported: [] };
-    const books = [];
+    const books = [], coverNames = [];
     for (const ent of entries) {
       if (ent.name.startsWith('.') || ent.name === '@eaDir' || ent.name === '#recycle') continue;
       if (ent.isDirectory()) entry.dirs.push(ent.name);
@@ -151,7 +158,13 @@ async function listFiles(root, onProgress, opts = {}) {
         const ext = path.extname(ent.name).toLowerCase();
         if (BOOK_EXT[ext]) books.push(ent.name);
         else if (UNSUPPORTED_EXT.has(ext)) entry.unsupported.push(ent.name);
+        else if (COVER_FILE.test(ent.name)) coverNames.push(ent.name);
       }
+    }
+    // The folder's own cover image ("cover.jpg", "cover.webp"…; a JPEG/PNG first when there are several)
+    if (coverNames.length) {
+      coverNames.sort((a, b) => COVER_PREF.indexOf(path.extname(a).toLowerCase()) - COVER_PREF.indexOf(path.extname(b).toLowerCase()) || a.localeCompare(b));
+      try { const c = await fs.promises.stat(path.join(abs, coverNames[0])); if (c.size > 0) entry.cover = [coverNames[0], c.size, c.mtime.toISOString()]; } catch { /* gone meanwhile */ }
     }
     let statFailed = false;
     const stats = await mapLimit(books, 16, async name => {
@@ -163,6 +176,7 @@ async function listFiles(root, onProgress, opts = {}) {
     entry.dirs.sort(); entry.unsupported.sort();
     filesChecked += entry.files.length;
     if (!statFailed) dirs[rel] = entry;
+    if (entry.cover) covers[rel] = entry.cover;
     for (const [name, size, modified] of entry.files) files.push({ rel: join(rel, name), size, fileModified: modified });
     for (const name of entry.unsupported) unsupported.push(join(rel, name));
     tick(entry.files.length);
@@ -171,8 +185,8 @@ async function listFiles(root, onProgress, opts = {}) {
   await visit('');
   if (onProgress) onProgress(files.length);
   return {
-    files, unsupported, errors, unreadDirs,
-    index: { version: 1, root, dirs },
+    files, unsupported, errors, unreadDirs, covers,
+    index: { version: INDEX_VERSION, root, dirs },
     stats: { quick, dirs: Object.keys(dirs).length, dirsReused, filesChecked }
   };
 }

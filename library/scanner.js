@@ -354,6 +354,12 @@ async function runScan(job) {
         added++;
       }
       let seriesChanged = false;
+      // The folder's own cover image (cover.jpg, cover.webp…): the work's cover when it has no metadata cover
+      if (!oneshot && !(listing.unreadDirs || []).includes(dir)) {
+        const c = (listing.covers || {})[dir];
+        const fc = c ? { name: c[0], size: c[1], modified: c[2] } : null;
+        if (JSON.stringify(fc) !== JSON.stringify(series.folderCover || null)) { if (fc) series.folderCover = fc; else delete series.folderCover; anyChange = true; }
+      }
 
       for (let i = 0; i < files.length; i++) {
         const f = byRel.get(files[i]);

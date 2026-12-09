@@ -291,6 +291,10 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   // ---- editing, removing ----
   const ed = (await call('PATCH', `/api/downloads/jobs/${job.id}`, { name: 'Moon (edited)', versions: ['base', 'colored'], minChapter: 2 })).data.job;
   ok(ed.name === 'Moon (edited)' && ed.versions.join() === 'base,colored' && ed.minChapter === 2 && ed.worksCount === 1, 'a job edited (name, versions, chapter range)');
+  ok(ed.combined === 'any', 'versions of several types at once: downloaded when any of their types is ticked, unless set otherwise');
+  const ed2 = (await call('PATCH', `/api/downloads/jobs/${job.id}`, { combined: 'all' })).data.job;
+  const ed3 = (await call('PATCH', `/api/downloads/jobs/${job.id}`, { combined: 'bogus' })).data.job;
+  ok(ed2.combined === 'all' && ed2.versions.join() === 'base,colored' && ed3.combined === 'any', 'the rule for versions of several types can be changed (an unknown value means "any")');
   await call('DELETE', `/api/downloads/jobs/${job.id}/work?key=${encodeURIComponent(moon[0].key)}`);
   ok((await call('GET', `/api/downloads/jobs/${job.id}`)).data.job.worksCount === 0, 'a work taken out of a job (its files stay)');
   ok(fs.existsSync(path.join(folder, 'Chapter 2.cbz')), '…its files are still in the library');

@@ -106,7 +106,7 @@
   /* ---------------- a job's settings ---------------- */
   function newDraft(workKey) {
     var libs = (A().state.libraries || []);
-    return { name: '', libraryId: libs.length ? libs[0].id : '', enabled: true, sourceOrder: null, listSources: [], autoAll: false, mode: 'priority', versions: ['base'], concurrency: 2, pageConcurrency: 0,
+    return { name: '', libraryId: libs.length ? libs[0].id : '', enabled: true, sourceOrder: null, listSources: [], autoAll: false, mode: 'priority', versions: ['base'], combined: 'any', concurrency: 2, pageConcurrency: 0,
       minChapter: null, maxChapter: null, maxPerRun: 0, workOrder: 'title', blacklist: null, schedule: { type: 'daily', hours: 24, time: '03:00', days: [1] }, works: [], _work: workKey || null };
   }
   function openEditor(route) {
@@ -136,6 +136,12 @@
     var sources = st.sources || [];
     var order = j.sourceOrder.concat(sources.map(function (s) { return s.id; }).filter(function (id) { return j.sourceOrder.indexOf(id) === -1; }));
     var works = '<section class="card card--wide dl-pane" data-dl-pane="works"' + (ed.tab === 'works' ? '' : ' hidden') + '>' +
+      // Which kinds of a work are downloaded: Regular, Colored, Raw… (each its own folder)
+      '<h2 class="card__title">' + esc(t('dl.versions')) + '</h2>' +
+      '<div class="dl-checks" role="group" aria-label="' + esc(t('dl.versions')) + '">' + VERSIONS.map(function (v) { return chk('dl-ver', v, j.versions.indexOf(v) !== -1, esc(t('edition.' + v))); }).join('') + '</div>' +
+      '<label class="field field--inline dl-combined"><span>' + esc(t('dl.combined')) + '</span><select class="select select--compact" id="dl-combined">' +
+        ['any', 'all', 'never'].map(function (o) { return opt(o, t('dl.combined.' + o), j.combined || 'any'); }).join('') + '</select></label>' +
+      '<p class="muted small">' + esc(t('dl.versionsHelp')) + ' ' + esc(t('dl.combinedHelp', { base: t('edition.base') })) + '</p>' +
       '<h2 class="card__title">' + esc(t('dl.fromSites')) + '</h2>' +
       '<div class="dl-checks">' + sources.map(function (s) { return chk('dl-list', s.id, j.listSources.indexOf(s.id) !== -1, esc(s.name) + ' <span class="muted small">(' + esc(t('cat.srcWorks', { count: s.works })) + ')</span>'); }).join('') + '</div>' +
       '<label class="checkbox dl-auto"><input type="checkbox" id="dl-auto"' + (j.autoAll ? ' checked' : '') + ' /><span><strong>' + esc(t('dl.autoAll')) + '</strong> <span class="muted small">' + esc(t('dl.autoAllHelp')) + '</span></span></label>' +
@@ -169,9 +175,6 @@
     '</section>';
     var bl = j.blacklist || { genres: [], tags: [] };
     var chPane = '<section class="card card--wide dl-pane" data-dl-pane="chapters"' + (ed.tab === 'chapters' ? '' : ' hidden') + '>' +
-      '<h2 class="card__title">' + esc(t('dl.versions')) + '</h2>' +
-      '<div class="dl-checks">' + VERSIONS.map(function (v) { return chk('dl-ver', v, j.versions.indexOf(v) !== -1, esc(t('edition.' + v))); }).join('') + '</div>' +
-      '<p class="muted small">' + esc(t('dl.versionsHelp')) + '</p>' +
       '<div class="dl-grid">' +
         '<label class="field"><span>' + esc(t('dl.fromChapter')) + '</span><input type="number" step="any" id="dl-min" value="' + (j.minChapter != null ? esc(j.minChapter) : '') + '" placeholder="' + esc(t('dl.first')) + '" /></label>' +
         '<label class="field"><span>' + esc(t('dl.toChapter')) + '</span><input type="number" step="any" id="dl-max" value="' + (j.maxChapter != null ? esc(j.maxChapter) : '') + '" placeholder="' + esc(t('dl.latest')) + '" /></label>' +
@@ -313,7 +316,7 @@
       listSources: vals('dl-list'), autoAll: $('#dl-auto').checked, workOrder: $('#dl-order').value,
       sourceOrder: $$('#dl-sources .dl-order__item').filter(function (li) { return $('input', li).checked; }).map(function (li) { return li.dataset.id; }),
       mode: (($$('input[name="dl-mode"]:checked')[0]) || {}).value || 'priority', concurrency: Number($('#dl-conc').value), pageConcurrency: Number($('#dl-page-conc').value) || 0,
-      versions: vals('dl-ver'), minChapter: $('#dl-min').value, maxChapter: $('#dl-max').value, maxPerRun: Number($('#dl-per-run').value) || 0,
+      versions: vals('dl-ver'), combined: ($('#dl-combined') || {}).value || 'any', minChapter: $('#dl-min').value, maxChapter: $('#dl-max').value, maxPerRun: Number($('#dl-per-run').value) || 0,
       blacklist: { genres: $('#dl-bl-genres').value, tags: $('#dl-bl-tags').value },
       schedule: { type: $('#dl-sched').value, hours: Number($('#dl-hours').value), time: $('#dl-time').value, days: vals('dl-day').map(Number) },
       works: ed.added.map(function (w) { return w.key; })

@@ -322,7 +322,9 @@ order them with the arrows.
   image fails, the next source's) and stored in `data/covers/`. Per library: show them only when the files
   have no cover page (default, e.g. PDFs), always, or never (never = not downloaded). Per work (Edit → Cover):
   library setting, first page, or downloaded cover. *Update metadata* also downloads covers still missing for
-  matched works. The work page says where its cover came from.
+  matched works. The work page says where its cover came from. A work whose cover doesn't come from metadata uses
+  the image named `cover` in its folder (`cover.jpg`, `cover.webp`, `Cover.png`…) when there is one, before its
+  first page; the next scan picks up a new or changed one.
 - **Rate limits.** Lookups run inside the web server, several works at once (Server settings, default 3), with
   a pause between requests to the same site and automatic retries when a site says "too many requests" (and one
   retry when a connection fails). A big
@@ -482,7 +484,7 @@ docker run -d --name thoth --restart unless-stopped -p 3000:3000 \
 
 ### File management (renaming, deleting duplicates, merging works)
 
-**File management** (sidebar, administrators) has two tabs: *Rename files* and *Merge works*.
+**File management** (sidebar, administrators) has three tabs: *Rename files*, *Work folders* and *Merge works*.
 
 **Rename files** checks a library, or all of them, for book files whose names don't
 follow the usual format and suggests new names:
@@ -539,6 +541,14 @@ metadata says two works are the same: matched to the same entry of a metadata si
 a title (main or alternative). Different versions (Colored, Raw…) are never suggested: they're already shown
 as versions of one work. *Not the same* hides a suggestion for good. *Merge works by hand* finds any works by
 title or folder to merge them.
+
+**Work folders.** Proposes renaming work folders the way downloads name them: the work's title (as shown, with
+metadata and edits), then its version in brackets — `Title`, `Title (Colored)`, `Title (Raw, Uncensored)` (from
+the work's edition, else the markers in the folder name, e.g. `title [Colored]` → `title (Colored)`). Folders
+whose name would stay the same or only change capital letters aren't listed; a name another folder already has,
+or that two works would get, is shown but can't be applied. Renaming keeps everything attached to the work:
+edits, metadata, covers, reading progress, collections, read lists and download records; folder-source files
+named after the folder are renamed too.
 
 **When the list is behind the disk.** After renaming, deleting or merging, every file of the library is checked
 (not a quick scan): some disks and mounts (Docker bind mounts, network shares, FAT/exFAT drives) don't update a
@@ -959,8 +969,10 @@ a work's page in the catalog (its **Download** box: add it to a job, or start a 
   one has it. Files already named that way (`Chapter 5 - Oneshot.cbz`) are renamed by themselves after a library
   scan — a file job ("Renaming files (by Thoth)" under Processes → Tasks) that keeps reading progress and read
   lists; a file whose new name is taken stays as it is. The Rename page proposes the same.
-- **Chapters:** versions (Regular, Colored, Raw, Uncensored, Animated — each its own work folder, `Title`,
-  `Title (Colored)`…), a chapter range, at most N chapters per run, and a blacklist of genres and tags.
+- **Work types** (Works tab): which versions to download — Regular, Colored, Raw, Uncensored, Animated, each its
+  own work folder (`Title`, `Title (Colored)`…) — and what to do with a version of several types at once
+  (`Title (Raw, Uncensored)`): download it when any of its types is ticked (default), only when all are, or never.
+- **Chapters:** a chapter range, at most N chapters per run, and a blacklist of genres and tags.
 - **Schedule:** by hand, every few hours, every day, or on some days, at a time (server time).
 - **Where files go:** into the work's folder when the library already has the work (chapters it has are never
   downloaded), else a new folder named after it. Files are named the library's way (`Chapter 12.cbz`,

@@ -1356,8 +1356,109 @@
     return '<h1 class="page-title">' + esc(t('nav.files')) + '</h1>' +
       '<nav class="tabs files-tabs" aria-label="' + esc(t('nav.files')) + '">' +
         '<a class="tab' + (active === 'rename' ? ' is-active' : '') + '" href="#files"' + (active === 'rename' ? ' aria-current="page"' : '') + '>' + icon('edit') + esc(t('files.tabRename')) + '</a>' +
+        '<a class="tab' + (active === 'folders' ? ' is-active' : '') + '" href="#files/folders"' + (active === 'folders' ? ' aria-current="page"' : '') + '>' + icon('folder') + esc(t('files.tabFolders')) + '</a>' +
         '<a class="tab' + (active === 'merge' ? ' is-active' : '') + '" href="#files/merge"' + (active === 'merge' ? ' aria-current="page"' : '') + '>' + icon('collections') + esc(t('files.tabMerge')) + '</a>' +
       '</nav>';
+  }
+
+  /* ---- File management → Folders: work folders named the downloads' way ("Title", "Title (Colored)") ----
+   * The server proposes; capital-letter-only differences aren't listed. Every valid proposal is ticked; applying is
+   * a job in the same queue as renaming (works, progress, collections and download records follow). */
+  function foldersState() {
+    if (!cache.folders) cache.folders = { library: 'all', data: null, loading: false, error: null, excluded: {}, job: null, result: null };
+    return cache.folders;
+  }
+  function loadFolders() {
+    var st = foldersState();
+    st.loading = true; st.error = null;
+    if (isFilesRoute()) A().renderPage();
+    return api('GET', '/api/files/folders?' + Store.qs({ library: st.library })).then(function (r) { st.data = r; st.excluded = {}; }, function (e) { st.error = e; })
+      .then(function () { st.loading = false; if (isFilesRoute()) A().renderPage(); });
+  }
+  var foldersPollTimer = null;
+  function pollFoldersJob() {
+    clearTimeout(foldersPollTimer);
+    var st = foldersState();
+    if (!st.job) return;
+    api('GET', '/api/files/jobs/' + st.job.id).then(function (r) {
+      st.job = r.job;
+      if (r.job.status === 'done' || r.job.status === 'failed') {
+        st.result = r.job; st.job = null;
+        invalidate(); markStale(cache.series); markStale(cache.book); A().refreshLibraries();
+        if (isFilesRoute()) loadFolders(); else st.data = null;
+        return;
+      }
+      if (isFilesRoute()) A().renderPage();
+      foldersPollTimer = Store.later(pollFoldersJob, 700);
+    }, function () { foldersPollTimer = Store.later(pollFoldersJob, 2000); });
+  }
+  function foldersSelected(st) { return ((st.data && st.data.items) || []).filter(function (x) { return x.status === 'ok' && !st.excluded[x.seriesId]; }); }
+  function foldersRender() {
+    var st = foldersState(), libs = A().state.libraries || [];
+    var head = filesTabs('folders') + '<p class="page-lead">' + esc(t('fold.intro')) + '</p>' +
+      (st.job ? '<div class="card card--wide ren-job" role="status">' + progressBar({ percent: st.job.status === 'queued' ? null : st.job.progress, done: st.job.done, total: st.job.total, etaMs: null, elapsedMs: 0 },
+        t(st.job.status === 'queued' ? 'fold.queued' : 'fold.renaming'), t('fold.progress', { done: st.job.done, total: st.job.total || '…' })) + '</div>' : '') +
+      '<div class="toolbar"><div class="toolbar__group">' +
+        '<select class="select select--compact" id="fold-library" aria-label="' + esc(t('ren.library')) + '">' +
+          '<option value="all"' + (st.library === 'all' ? ' selected' : '') + '>' + esc(t('nav.allLibraries')) + '</option>' +
+          libs.map(function (l) { return '<option value="' + l.id + '"' + (st.library === l.id ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('') +
+        '</select>' +
+        '<button class="btn btn--primary btn--pill" data-lib="fold-check"' + (st.loading ? ' disabled' : '') + '>' + icon('search') + esc(t('ren.check')) + '</button>' +
+      '</div></div>';
+    if (st.error) return head + errorBanner(st.error);
+    if (st.loading) return head + spinner;
+    var res = fileJobResult(st.result);
+    if (!st.data) return head + res + emptyState('folder', '', t('fold.start'));
+    var items = st.data.items, sel = foldersSelected(st).length;
+    var summary = '<p class="muted small">' + esc(t('fold.summary', { checked: st.data.checked, count: st.data.ok, conflicts: st.data.conflicts })) + '</p>' +
+      (st.data.truncated ? '<p class="notice notice--info small">' + esc(t('ren.truncated', { shown: items.length, total: st.data.total })) + '</p>' : '');
+    if (!items.length) return head + res + summary + emptyState('check', t('fold.allGoodTitle'), t('fold.allGood'));
+    return head + res + summary +
+      '<div class="ren-actions">' +
+        '<label class="checkbox"><input type="checkbox" id="fold-all"' + (sel && sel === st.data.ok ? ' checked' : '') + ' /><span>' + esc(t('ren.selectAll')) + '</span></label>' +
+        '<button class="btn btn--primary" data-lib="fold-apply"' + (sel && !st.job ? '' : ' disabled') + '>' + icon('drive_file_rename_outline') + esc(t('fold.apply', { count: sel })) + '</button>' +
+      '</div>' +
+      '<ul class="ren-list">' + items.map(function (x) {
+        var bad = x.status !== 'ok';
+        return '<li class="ren-row' + (bad ? ' is-conflict' : '') + '"><label class="checkbox"><input type="checkbox" data-fold="' + esc(x.seriesId) + '"' + (bad ? ' disabled' : !st.excluded[x.seriesId] ? ' checked' : '') + ' aria-label="' + esc(x.fromName) + '" />' +
+          '<span class="ren-row__names"><code class="ren-from">' + esc(x.from) + '</code><span class="ren-arrow" aria-hidden="true">→</span><code class="ren-to">' + esc(x.toName) + '</code></span></label>' +
+          ' <span class="muted small"><a href="#series/' + esc(x.seriesId) + '">' + esc(x.title) + '</a> · ' + esc(x.library) + ' · ' + esc(t(x.books === 1 ? 'lib.bookCount1' : 'lib.booksCount', { count: x.books })) + '</span>' +
+          (bad ? ' <span class="badge badge--danger" title="' + esc(x.with || '') + '">' + esc(t('fold.status.' + x.status)) + '</span>' : '') + '</li>';
+      }).join('') + '</ul>';
+  }
+  var foldersBound = false;
+  function foldersMount(el) {
+    var st = foldersState();
+    var lib = $('#fold-library', el);
+    if (lib) lib.addEventListener('change', function () { st.library = lib.value; st.data = null; st.result = null; loadFolders(); });
+    if (foldersBound) return;
+    foldersBound = true;
+    document.addEventListener('change', function (e) {
+      var tg = e.target;
+      if (!isFilesRoute() || A().parseRoute().param !== 'folders' || !tg.closest('#content')) return;
+      var st2 = foldersState();
+      if (tg.id === 'fold-all') { st2.excluded = {}; if (!tg.checked) ((st2.data && st2.data.items) || []).forEach(function (x) { st2.excluded[x.seriesId] = true; }); return A().renderPage(); }
+      if (tg.dataset.fold) { if (tg.checked) delete st2.excluded[tg.dataset.fold]; else st2.excluded[tg.dataset.fold] = true; A().renderPage(); }
+    });
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-lib="fold-check"], [data-lib="fold-apply"]');
+      if (!b || b.disabled || !isFilesRoute()) return;
+      var st2 = foldersState();
+      if (b.dataset.lib === 'fold-check') { st2.result = null; return loadFolders(); }
+      var items = foldersSelected(st2).map(function (x) { return { seriesId: x.seriesId, toName: x.toName }; });
+      if (!items.length || !window.confirm(t('fold.confirm', { count: items.length }))) return;
+      b.disabled = true;
+      api('POST', '/api/files/folders', { items: items }).then(function (r) { st2.job = r.job; st2.result = null; A().renderPage(); pollFoldersJob(); }, function (err) { b.disabled = false; A().toast(A().errMsg(err)); });
+    });
+  }
+  function foldersEnter() {
+    var st = foldersState();
+    if (st.job) return pollFoldersJob();
+    api('GET', '/api/files/jobs').then(function (r) {
+      var live = (r.jobs || []).filter(function (j) { return j.kind === 'folders' && (j.status === 'queued' || j.status === 'running'); }).pop();
+      if (live && !st.job) { st.job = live; pollFoldersJob(); }
+    }, function () {});
+    if (!st.data && !st.loading) loadFolders();
   }
   // Every file involved in a name clash (this one, the one that has the name, others that want it) with what
   // helps to choose: pages, size, date, readers; one that looks like the same chapter twice is marked
@@ -1383,8 +1484,8 @@
   function fileJobResult(r) {
     if (!r) return '';
     var lines = [];
-    if (r.renamed) lines.push(t('ren.done', { count: r.renamed }));
-    if (r.json) lines.push(t('ren.doneJson', { count: r.json }));
+    if (r.renamed) lines.push(t(r.kind === 'folders' ? 'fold.done' : 'ren.done', { count: r.renamed }));
+    if (r.json) lines.push(t(r.kind === 'folders' ? 'fold.doneSources' : 'ren.doneJson', { count: r.json }));
     if (r.deleted) lines.push(t('files.deletedCount', { count: r.deleted }));
     if (r.moved) lines.push(t('files.movedCount', { count: r.moved }));
     if (r.skipped) lines.push(t('files.repeatsCount', { count: r.skipped }));
@@ -1404,6 +1505,7 @@
     title: function () { return t('nav.files'); },
     render: function (route) {
       if (route && route.param === 'merge') return mergeRender();
+      if (route && route.param === 'folders') return foldersRender();
       var st = renameState();
       var libs = A().state.libraries || [];
       var head = filesTabs('rename') +
@@ -1476,6 +1578,7 @@
     },
     mount: function (el, route) {
       if (route && route.param === 'merge') return mergeMount(el);
+      if (route && route.param === 'folders') return foldersMount(el);
       var st = renameState();
       var lib = $('#ren-library', el);
       if (lib) lib.addEventListener('change', function () { st.library = lib.value; st.data = null; st.result = null; runRenamePreview(); });
@@ -1502,6 +1605,7 @@
     },
     enter: function (route) {
       if (route && route.param === 'merge') return mergeEnter();
+      if (route && route.param === 'folders') return foldersEnter();
       var st = renameState();
       if (!st.rules) api('GET', '/api/rename/rules').then(function (r) { st.rules = r.examples; if (isFilesRoute()) A().renderPage(); }, function () {});
       // A job still running (or started on another visit): follow it

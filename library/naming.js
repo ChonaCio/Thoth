@@ -150,4 +150,15 @@ function chapterTitle(raw, givenNumber) {
   return { name: `${word} ${number}${rest ? ' - ' + titleCase(rest) : ''}`, n: number, v };
 }
 
-module.exports = { KINDS, parse, cleanNumber, cleanName, titleCase, proposedName, nameWithNumber, chapterTitle, isLabel };
+// A file or folder name safe on every system: no characters Windows forbids, no trailing dots/spaces
+const safeName = s => String(s || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim().slice(0, 150) || 'Untitled';
+// A work's folder the downloads' way: its title, and its version in brackets ("Title", "Title (Colored)",
+// "Title (Raw, Uncensored)")
+const EDITION_NAME = { colored: 'Colored', raw: 'Raw', uncensored: 'Uncensored', animated: 'Animated' };
+function workFolderName(title, edition) {
+  const e = String(edition || 'base');
+  const suffix = e !== 'base' ? ' (' + e.split('+').map(x => EDITION_NAME[x] || x).join(', ') + ')' : '';
+  return safeName(title) + suffix;
+}
+
+module.exports = { KINDS, parse, cleanNumber, cleanName, titleCase, proposedName, nameWithNumber, chapterTitle, isLabel, safeName, workFolderName, EDITION_NAME };

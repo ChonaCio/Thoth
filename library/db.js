@@ -410,7 +410,7 @@ function seriesView(s, user, { admin = false } = {}) {
 }
 // The memoized, user-independent view (shared: read it, never change it)
 function seriesBaseView(s, admin = false) {
-  const deps = [s.provider, s.local, s.overrides, s.meta, s.name, s.libraryId, s.relPath, s.customCover, s.hidden, s.updated, s.created, s.mergedTitles, seriesVersion.get(s)];
+  const deps = [s.provider, s.local, s.overrides, s.meta, s.name, s.libraryId, s.relPath, s.customCover, s.hidden, s.updated, s.created, s.mergedTitles, s.folderCover, seriesVersion.get(s)];
   const map = admin ? viewMemoAdmin : viewMemo;
   const base = memoGet(map, s, deps);
   return base !== undefined ? base : memoSet(map, s, deps, seriesBase(s, admin));
@@ -420,6 +420,7 @@ function seriesBase(s, admin) {
   const books = booksBySeries.get(s.id) || [];
   const cover = books.find(b => b.format === 'cbz' && b.pageCount) || books[0];
   const online = coverFromMetadata(s);
+  const own = online ? null : folderCover(s);
   const v = Object.assign({
     id: s.id, libraryId: s.libraryId, libraryName: (db.libraries[s.libraryId] || {}).name || '', oneshot: Boolean(s.oneshot),
     title: m.title, edition: m.edition, workKey: m.workKey, sortTitle: m.sortTitle, summary: m.summary, status: m.status, publisher: m.publisher,
@@ -432,8 +433,9 @@ function seriesBase(s, admin) {
     created: s.created, updated: s.updated,
     coverBookId: cover ? cover.id : null, coverV: cover ? Math.round(Date.parse(cover.fileModified || 0) / 1000) : 0,
     coverFormat: cover ? cover.format : null,
-    // Where /api/series/:id/thumbnail gets its image: 'metadata' (downloaded cover), 'file' (first page) or null
-    coverSource: online ? 'metadata' : cover && cover.format === 'cbz' && cover.pageCount ? 'file' : null,
+    // Where /api/series/:id/thumbnail gets its image: 'metadata' (downloaded cover), 'folder' (the work folder's
+    // cover.jpg…), 'file' (first page) or null
+    coverSource: online ? 'metadata' : own ? 'folder' : cover && cover.format === 'cbz' && cover.pageCount ? 'file' : null,
     // Online metadata: where it came from (the cover image itself is served by /api/series/:id/thumbnail)
     metadata: s.provider ? {
       fetchedAt: s.provider.fetchedAt, checkedAt: s.provider.checkedAt || s.provider.fetchedAt, links: s.provider.links || [], sources: s.provider.sources || {},
@@ -455,6 +457,7 @@ function seriesBase(s, admin) {
   });
   if (admin) { v.path = s.relPath; v.fieldSources = fieldSources(s); }
   if (online) v.coverV = metadataCover(s).version;
+  else if (own) v.coverV = own.version;
   return v;
 }
 // Use the downloaded cover? Per library: 'always', 'missing' (only when the files have no cover page) or 'never'
@@ -466,6 +469,19 @@ function metadataCover(s) {
   if (s.local && s.local.coverPath) return { file: s.local.coverPath, version: s.local.coverVersion || 0, source: 'local' };
   if (s.provider && s.provider.coverFile) return { file: path.join(DATA_DIR, 'covers', s.provider.coverFile), version: Math.round(Date.parse(s.provider.fetchedAt || 0) / 1000), source: 'online' };
   return null;
+}
+// The work folder's own cover image (cover.jpg, cover.webp… found by the scan): used when the work's cover doesn't
+// come from metadata, before its first page. { file (absolute path), version, source: 'folder' } or null
+function folderCover(s) {
+  const fc = s.folderCover, lib = db.libraries[s.libraryId];
+  if (!fc || !fc.name || s.oneshot || !lib || s.relPath == null) return null;
+  if ((s.overrides || {}).cover === 'file') return null; // (the first page chosen in the Edit dialog)
+  const root = path.resolve(lib.root), file = path.resolve(root, s.relPath, fc.name);
+  if (!file.startsWith(root + path.sep)) return null;
+  // (version: changes with the file's date, size or name — a cover.png swapped for a cover.webp in the same second)
+  let h = 0;
+  for (const ch of fc.name + '\0' + (fc.size || 0)) h = (h * 31 + ch.charCodeAt(0)) % 100003;
+  return { file, version: Math.round(Date.parse(fc.modified || 0) / 1000) + h, source: 'folder' };
 }
 function coverFromMetadata(s) {
   if (!metadataCover(s)) return false;
@@ -488,5 +504,5 @@ module.exports = {
   booksOf: seriesId => booksBySeries.get(seriesId) || [],
   newId, stableId, collator, seriesMeta, linksOf, bookMeta, compareBooks, EDITIONS, splitEdition,
   userKey, canAccessLibrary, accessibleLibraries, progressOf, setProgress, clearProgress, removeUser,
-  bookView, seriesView, seriesBaseView, seriesCounts, coverFromMetadata, metadataCover, libraryDefaults, BOOK_LAYOUTS, DIRECTIONS, SORTS, BOOK_ORDERS
+  bookView, seriesView, seriesBaseView, seriesCounts, coverFromMetadata, metadataCover, folderCover, libraryDefaults, BOOK_LAYOUTS, DIRECTIONS, SORTS, BOOK_ORDERS
 };

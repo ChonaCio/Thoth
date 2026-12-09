@@ -24,7 +24,7 @@ const MAX_RUNS = () => Math.max(1, Number(process.env.THOTH_MAX_DOWNLOADS) || 2)
 const jobDir = id => path.join(DIR, id);
 const err = (status, code, message) => Object.assign(new Error(message || code), { status, code });
 const VERSIONS = ['base'].concat(EDITION_ORDER); // base, colored, raw, uncensored, animated
-const EDITION_NAME = { colored: 'Colored', raw: 'Raw', uncensored: 'Uncensored', animated: 'Animated' };
+const COMBINED = ['any', 'all', 'never'];
 const MODES = ['priority', 'quality'];
 const ORDERS = ['title', 'added', 'updated', 'manual'];
 const FAILED_RETRY_MS = 24 * 3600000; // a failed chapter is tried again once a day (every run on a full pass)
@@ -72,6 +72,9 @@ function cleanJob(b, prev = {}) {
     j.versions = [...new Set((Array.isArray(b.versions) ? b.versions : ['base']).filter(v => VERSIONS.includes(v)))];
     if (!j.versions.length) throw err(400, 'noVersions', 'Pick at least one version to download');
   }
+  // A version that is several types at once ("Raw, Uncensored"): downloaded when 'any' of its types is ticked,
+  // only when 'all' are, or 'never'
+  if ('combined' in b || !prev.combined) j.combined = COMBINED.includes(b.combined) ? b.combined : 'any';
   if ('concurrency' in b || !prev.concurrency) j.concurrency = Math.max(1, Math.min(6, Math.round(Number(b.concurrency) || 2)));
   // Page images fetched at once for each chapter being downloaded (0: the site's own setting, its "requests at once")
   if ('pageConcurrency' in b || !('pageConcurrency' in prev)) j.pageConcurrency = Math.max(0, Math.min(8, Math.round(Number(b.pageConcurrency) || 0)));
@@ -193,20 +196,28 @@ function jobWorks(job) {
   };
   return out.sort(sorts[job.workOrder] || sorts.title);
 }
+// Does the job download this version ('base', 'colored', 'raw+uncensored'…)? Its ticked types; a version of several
+// types at once by the job's `combined` rule
+function wantsVersion(job, edition) {
+  const e = String(edition || 'base'), parts = e.split('+');
+  if (parts.length === 1) return job.versions.includes(e);
+  const rule = job.combined || 'any';
+  if (rule === 'never') return false;
+  return rule === 'all' ? parts.every(x => job.versions.includes(x)) : parts.some(x => x !== 'base' && job.versions.includes(x));
+}
 // The versions of a work the job downloads: [{ edition, item (that version's catalog entry) }]
 function versionsOf(job, it) {
   const vs = (it.versions && it.versions.length ? it.versions : [{ key: it.key, edition: it.edition || 'base' }]);
   const out = [];
   for (const v of vs) {
-    const parts = String(v.edition || 'base').split('+');
-    if (!job.versions.some(x => x === v.edition || (x !== 'base' && parts.includes(x)))) continue;
+    if (!wantsVersion(job, v.edition)) continue;
     // (a merged work with sites in several versions: that version's sites only)
     const unit = catalog.itemByKey(v.unitKey || v.key);
     if (unit) out.push({ edition: v.edition || 'base', item: unit });
   }
   return out;
 }
-const safeName = s => String(s || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim().slice(0, 150) || 'Untitled';
+const { safeName, workFolderName } = require('../naming');
 const numText = n => { const x = parseFloat(n); return Number.isFinite(x) ? String(x) : null; };
 // A site's label that isn't a chapter's name ("Oneshot" on every chapter, "New", "Read online": naming.isLabel), or
 // a chapter word alone: left out of a numbered chapter's file name and title
@@ -241,8 +252,7 @@ function targetOf(job, unit, edition) {
     for (const n of onDisk(folder)) have.add(n);
     return { folder, have, seriesId: s.id };
   }
-  const suffix = edition && edition !== 'base' ? ' (' + edition.split('+').map(e => EDITION_NAME[e] || e).join(', ') + ')' : '';
-  const folder = path.join(lib.root, safeName(unit.title) + suffix);
+  const folder = path.join(lib.root, workFolderName(unit.title, edition)); // (the same rule as File management → Folders)
   return { folder, have: onDisk(folder), seriesId: null };
 }
 // The chapter numbers of the book files in a folder as they are on disk now (downloaded by another job, copied by
@@ -515,7 +525,7 @@ function view(j, { details = false } = {}) {
   const works = jobWorks(j);
   const v = {
     id: j.id, name: j.name, enabled: j.enabled, libraryId: j.libraryId, libraryName: (db.libraries[j.libraryId] || {}).name || null,
-    sourceOrder: j.sourceOrder, listSources: j.listSources, autoAll: j.autoAll, mode: j.mode, versions: j.versions, concurrency: j.concurrency, pageConcurrency: j.pageConcurrency || 0,
+    sourceOrder: j.sourceOrder, listSources: j.listSources, autoAll: j.autoAll, mode: j.mode, versions: j.versions, combined: j.combined || 'any', concurrency: j.concurrency, pageConcurrency: j.pageConcurrency || 0,
     minChapter: j.minChapter != null ? j.minChapter : null, maxChapter: j.maxChapter != null ? j.maxChapter : null, maxPerRun: j.maxPerRun || 0, workOrder: j.workOrder,
     blacklist: j.blacklist || null, schedule: j.schedule, nextRunAt: j.enabled ? j.nextRunAt || null : null, lastRunAt: j.lastRunAt || null, lastStatus: j.lastStatus || null,
     fullPassAt: j.fullPassAt || null, excluded: (j.excluded || []).length, worksCount: works.length, someWorks: works.slice(0, 4).map(w => w.title),

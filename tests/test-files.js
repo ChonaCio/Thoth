@@ -219,6 +219,54 @@ const scanned = async id => until(async () => { const l = (await call('GET', '/a
   ok(cv.work && cv.work.id === regular.id && cv.work.summary === 'Shared summary' && cv.series.edition === 'colored' && cv.books.length === 1 && cv.editions.length === 2,
     'a version shows the work’s shared title and metadata (the Regular version’s), with its own chapters');
 
+  // ---- a work folder's own cover image (cover.png…) when the work has no metadata cover ----
+  book(path.join(A, 'Covered', 'Chapter 1.cbz'));
+  const coverBytes = png(20, 30, [200, 10, 10], 999);
+  fs.writeFileSync(path.join(A, 'Covered', 'cover.png'), coverBytes);
+  await call('POST', `/api/libraries/${LA}/scan`, {});
+  const covered = await until(async () => (await call('GET', '/api/files/works?q=covered')).data.works[0]);
+  const cs = (await call('GET', `/api/series/${covered.id}`)).data.series;
+  const thumb = await fetch(`${BASE}/api/series/${covered.id}/thumbnail`, { headers: { Cookie: cookie } });
+  const tb = Buffer.from(await thumb.arrayBuffer());
+  ok(cs.coverSource === 'folder' && thumb.status === 200 && /png/.test(thumb.headers.get('content-type')) && tb.equals(coverBytes), 'a work with no metadata cover uses the cover.png in its folder');
+  ok((await call('GET', `/api/series/${regular.id}`)).data.series.coverSource === 'file', 'a work without one still uses its first page');
+  fs.unlinkSync(path.join(A, 'Covered', 'cover.png'));
+  fs.writeFileSync(path.join(A, 'Covered', 'Cover.WEBP'), coverBytes); // (any case and image type; the folder's date changes)
+  await call('POST', `/api/libraries/${LA}/scan`, {});
+  await until(async () => { const s = (await call('GET', `/api/series/${covered.id}`)).data.series; return s.coverSource === 'folder' && s.coverV !== cs.coverV; });
+  ok(true, 'a changed cover file (Cover.WEBP) is picked up by the next scan');
+
+  // ---- File management → Work folders: folders named the downloads' way ----
+  book(path.join(A, 'lone_wolf [Colored]', 'Chapter 1.cbz')); book(path.join(A, 'Lone_Wolf', 'Chapter 1.cbz'));
+  await call('POST', `/api/libraries/${LA}/scan`, {});
+  await until(async () => (await call('GET', '/api/files/works?q=wolf')).data.works.length === 2);
+  const other = (await call('GET', '/api/files/works?q=other')).data.works.find(w => w.libraryId === LB);
+  await call('PATCH', `/api/series/${other.id}`, { title: 'Another: Story?' });                 // a title with characters a folder can't have
+  const dupW = (await call('GET', '/api/files/works?q=dup')).data.works.find(w => w.path === 'Dup');
+  if (dupW) await call('PATCH', `/api/series/${dupW.id}`, { title: 'DUP' });                      // capital letters only: not listed
+  const otherBook = (await call('GET', `/api/series/${other.id}`)).data.books[0];
+  await call('PUT', `/api/books/${otherBook.id}/progress`, { page: 1, completed: true });
+  const coll = (await call('POST', '/api/collections', { name: 'Shelf', seriesIds: [other.id] })).data.collection;
+  const rlist = (await call('POST', '/api/readlists', { name: 'Queue', bookIds: [otherBook.id] })).data.readlist;
+  const fp = (await call('GET', '/api/files/folders')).data;
+  const prop = from => fp.items.find(x => x.from === from);
+  ok(prop('lone_wolf [Colored]') && prop('lone_wolf [Colored]').toName === 'lone_wolf (Colored)' && prop('Other') && prop('Other').toName === 'Another Story',
+    `proposals: "lone_wolf [Colored]" → "${(prop('lone_wolf [Colored]') || {}).toName}", "Other" → "${(prop('Other') || {}).toName}"`);
+  ok(!prop('Dup') && !prop('Lone_Wolf') && !prop('Saga'), 'folders whose names would stay the same or only change capital letters aren’t listed');
+  ok((await call('GET', `/api/files/folders?library=${LA}`)).data.items.every(x => x.libraryId === LA), 'proposals for one library');
+  const fj = (await call('POST', '/api/files/folders?wait=1', { items: [{ seriesId: other.id, toName: 'Another Story' }, { seriesId: prop('lone_wolf [Colored]').seriesId, toName: 'lone_wolf (Colored)' }] })).data;
+  ok(fj.status === 'done' && fj.renamed === 2 && fs.existsSync(path.join(B, 'Another Story', 'Chapter 1.cbz')) && !fs.existsSync(path.join(B, 'Other')) && fs.existsSync(path.join(A, 'lone_wolf (Colored)')),
+    'the folders are renamed on disk');
+  const moved = (await call('GET', '/api/files/works?q=another')).data.works.find(w => w.path === 'Another Story');
+  ok(moved && moved.id !== other.id && !(await call('GET', `/api/series/${other.id}`)).data.series, 'the work moved to the new folder (a new id, the old one gone)');
+  const mv = (await call('GET', `/api/series/${moved.id}`)).data;
+  ok(mv.series.title === 'Another: Story?' && mv.books.length === 1 && mv.books[0].progress && mv.books[0].progress.completed, 'its edits and reading progress came along');
+  ok((await call('GET', `/api/collections/${coll.id}`)).data.collection.series.some(s => s.id === moved.id), 'its collection has it under the new id');
+  ok((await call('GET', `/api/readlists/${rlist.id}`)).data.readlist.books.some(b => b.id === mv.books[0].id), 'its read list has its chapter under the new id');
+  await scanned(LB); await wait(300);
+  ok((await call('GET', '/api/files/works?q=another')).data.works.length === 1, 'a scan afterwards finds the same work, not a new one');
+  ok(!(await call('GET', '/api/files/folders')).data.items.some(x => x.seriesId === moved.id), 'it isn’t proposed again');
+
   console.log(`\nALL ${passed} FILE MANAGEMENT CHECKS PASSED`);
   srv.kill();
   process.exit(0);

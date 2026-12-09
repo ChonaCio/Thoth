@@ -253,7 +253,7 @@ function setPhase(job, phase, detail) {
   job.phase = phase; job.phaseDetail = detail || null; job.progressAt = Date.now();
   if (job.task && !same) job.task.log(phase === 'sources' ? `reading the folder source "${detail.name}" (${detail.n} of ${detail.of})` : phase === 'files' ? `${job.total} file(s) to go through` : phase);
 }
-const JOB_TITLES = { rename: 'Renaming files', delete: 'Deleting files', merge: 'Merging works' };
+const JOB_TITLES = { rename: 'Renaming files', delete: 'Deleting files', merge: 'Merging works', folders: 'Renaming work folders' };
 
 // kind 'rename': picks = [{ bookId, toName }] or { all: true, library, exclude: [bookId] } (every valid proposal)
 // kind 'delete': picks = [{ bookId, replace? }] (replace: delete the file holding this book's proposed name, then
@@ -280,7 +280,7 @@ async function pump() {
       job.task = require('./tasks').start({ kind: 'files', title: `${JOB_TITLES[job.kind] || job.kind}` + (job.by ? ` (by ${job.by})` : ''),
         progress: () => { const v = jobView(job); return { percent: v.progress, done: v.done, total: v.total, phase: v.phase, detail: v.file || null }; } });
       setPhase(job, 'checking');
-      try { await (job.kind === 'delete' ? runDeleteJob(job) : job.kind === 'merge' ? runMergeJob(job) : runJob(job)); job.status = 'done'; } catch (e) { job.status = 'failed'; job.error = e.message; console.error('[library] rename job failed:', e.message); }
+      try { await (job.kind === 'delete' ? runDeleteJob(job) : job.kind === 'merge' ? runMergeJob(job) : job.kind === 'folders' ? runFolderJob(job) : runJob(job)); job.status = 'done'; } catch (e) { job.status = 'failed'; job.error = e.message; console.error('[library] rename job failed:', e.message); }
       job.finishedAt = new Date().toISOString();
       for (const f of job.failed.slice(0, 1000)) job.task.log('not done:', f.from, '-', f.error);
       job.task.end(job.status === 'failed' ? 'failed' : 'done', job.status === 'failed' ? job.error : [job.renamed && `renamed ${job.renamed}`, job.deleted && `deleted ${job.deleted}`, job.moved && `moved ${job.moved}`, job.failed.length && `${job.failed.length} not done`].filter(Boolean).join(', ') || 'nothing to do');
@@ -685,6 +685,146 @@ function fixLabelNames({ by = 'Thoth' } = {}) {
   return job;
 }
 
+/* ---------------- work folders named the downloads' way ----------------
+ * "Title" or "Title (Colored)", "Title (Raw, Uncensored)" (naming.workFolderName: the work's title as shown —
+ * metadata and edits count — and its version(s): an administrator's choice, else the markers in the folder's name).
+ * Proposals that only change capital letters, or nothing, aren't listed. Renaming a folder moves its work (and
+ * works in folders inside it) to the new path: their ids come from paths, so everything attached follows —
+ * edits, metadata, covers, reading progress, collections, read lists, download records, folder-source files
+ * named after the folder. */
+const { workFolderName } = require('./naming');
+const EDITION_RANK = ['colored', 'raw', 'uncensored', 'animated'];
+function folderEdition(s) {
+  const o = (s.overrides || {}).edition;
+  if (o && o !== 'base') return o;
+  if (o === 'base') return 'base';
+  const p = require('./titles').parseTitle(path.basename(String(s.relPath || '')), { bare: false, noise: false });
+  const list = (p.editions || []).filter(e => EDITION_RANK.includes(e)).sort((a, b) => EDITION_RANK.indexOf(a) - EDITION_RANK.indexOf(b));
+  return list.length ? list.join('+') : store.seriesMeta(s).edition || 'base';
+}
+// → { checked, total, ok, items: [{ seriesId, libraryId, library, title, edition, from (folder path), fromName, toName, to, books, status: 'ok' | 'exists' | 'conflict', with }] }
+function folderPreview(libraryId, { limit = PREVIEW_LIMIT } = {}) {
+  const libs = Object.values(db.libraries).filter(l => !libraryId || libraryId === 'all' || l.id === libraryId);
+  const items = [];
+  let checked = 0;
+  for (const lib of libs) {
+    const root = path.resolve(lib.root);
+    const works = Object.values(db.series).filter(s => s.libraryId === lib.id && !s.oneshot && s.relPath && !s.hidden);
+    // Folder names taken in each parent folder (the library's works'; the disk is checked too)
+    const parentOf = rel => sep(rel).slice(0, -1).join('/');
+    const taken = new Map();
+    for (const s of works) taken.set(parentOf(s.relPath) + '\0' + path.basename(s.relPath).toLowerCase(), s);
+    const props = [];
+    for (const s of works) {
+      checked++;
+      const m = store.seriesMeta(s);
+      const fromName = path.basename(s.relPath);
+      const toName = workFolderName(m.title, folderEdition(s));
+      if (!toName || toName.toLowerCase() === fromName.toLowerCase()) continue; // (the same, or capital letters only)
+      props.push({ s, m, fromName, toName });
+    }
+    const wanted = new Map();
+    for (const x of props) { const k = parentOf(x.s.relPath) + '\0' + x.toName.toLowerCase(); if (!wanted.has(k)) wanted.set(k, []); wanted.get(k).push(x); }
+    for (const x of props) {
+      const k = parentOf(x.s.relPath) + '\0' + x.toName.toLowerCase();
+      const newRel = relWithName(x.s.relPath, x.toName);
+      const other = taken.get(k);
+      const onDisk = !other && fs.existsSync(path.join(root, newRel));
+      const status = other || onDisk ? 'exists' : wanted.get(k).length > 1 ? 'conflict' : 'ok';
+      items.push({ seriesId: x.s.id, libraryId: lib.id, library: lib.name, title: x.m.title, edition: folderEdition(x.s), from: sep(x.s.relPath).join('/'), to: sep(newRel).join('/'),
+        fromName: x.fromName, toName: x.toName, books: store.booksOf(x.s.id).length, status,
+        with: status === 'exists' ? (other ? sep(other.relPath).join('/') : sep(newRel).join('/')) : status === 'conflict' ? wanted.get(k).filter(y => y !== x).map(y => sep(y.s.relPath).join('/')).join(', ') : undefined });
+    }
+  }
+  items.sort((a, b) => store.collator.compare(a.library + '\0' + a.fromName, b.library + '\0' + b.fromName));
+  const ok = items.reduce((n, x) => n + (x.status === 'ok' ? 1 : 0), 0);
+  return { checked, total: items.length, ok, conflicts: items.length - ok, truncated: items.length > limit, items: items.slice(0, limit) };
+}
+// Folder-source files named after a work's folder (path mode): "<source>/<folder>.json", its image, "<source>/<folder>/"
+function sourceFilesOf(lib, oldRel, newRel, metadata) {
+  const out = [];
+  if (!metadata) return out;
+  for (const p of metadata.librarySettings(lib).providers) {
+    const src = p.enabled && db.metadataSources[p.id];
+    if (!src || src.match !== 'path') continue;
+    for (const ext of ['', '.json', '.jpg', '.jpeg', '.png', '.webp']) {
+      const from = path.join(src.folder, oldRel + ext);
+      if (fs.existsSync(from)) out.push({ from, to: path.join(src.folder, newRel + ext) });
+    }
+  }
+  return out;
+}
+// A work folder renamed on disk: its work, the works in folders inside it and their books get the new paths (and ids)
+function moveFolder(lib, oldRel, newRel, moves) {
+  const pre = oldRel + path.sep;
+  const remap = rel => (rel === oldRel ? newRel : String(rel).startsWith(pre) ? newRel + rel.slice(oldRel.length) : null);
+  const seriesIds = new Map(), bookIds = new Map();
+  for (const s of Object.values(db.series)) {
+    if (s.libraryId !== lib.id || s.oneshot) continue;
+    const r = remap(s.relPath);
+    if (r == null) continue;
+    const newId = store.stableId(lib.id, 'series', r);
+    delete db.series[s.id];
+    seriesIds.set(s.id, newId);
+    s.id = newId; s.relPath = r; s.name = path.basename(r);
+    db.series[newId] = s;
+  }
+  const root = path.resolve(lib.root);
+  for (const b of Object.values(db.books)) {
+    if (b.libraryId !== lib.id) continue;
+    const r = remap(b.relPath);
+    if (r == null) continue;
+    moves.set(path.join(root, b.relPath), path.join(root, r));
+    const oldId = b.id;
+    bookIds.set(oldId, moveBook(b, r));
+    if (seriesIds.has(b.seriesId)) b.seriesId = seriesIds.get(b.seriesId);
+  }
+  for (const c of Object.values(db.collections)) if (c.seriesIds.some(id => seriesIds.has(id))) c.seriesIds = c.seriesIds.map(id => seriesIds.get(id) || id);
+  for (const rl of Object.values(db.readlists)) if (rl.bookIds.some(id => bookIds.has(id))) rl.bookIds = rl.bookIds.map(id => bookIds.get(id) || id);
+  // (merge suggestions kept apart or dismissed name works by id)
+  const swap = v => { let out = String(v); for (const [a, b] of seriesIds) out = out.split(a).join(b); return out; };
+  if (db.settings) for (const k of ['mergeApart', 'mergeDismissed']) if (Array.isArray(db.settings[k])) db.settings[k] = db.settings[k].map(swap);
+  return seriesIds;
+}
+async function runFolderJob(job) {
+  setPhase(job, 'checking');
+  await new Promise(r => setImmediate(r));
+  const current = new Map(folderPreview('all', { limit: Infinity }).items.map(x => [x.seriesId, x]));
+  let picks = job.picks;
+  if (!Array.isArray(picks)) {
+    const exclude = new Set(picks.exclude || []);
+    picks = [...current.values()].filter(x => x.status === 'ok' && !exclude.has(x.seriesId) && (!picks.library || picks.library === 'all' || x.libraryId === picks.library))
+      .map(x => ({ seriesId: x.seriesId, toName: x.toName }));
+  }
+  job.total = picks.length;
+  setPhase(job, 'files');
+  const moves = new Map();
+  for (const pick of picks) {
+    const x = current.get(pick.seriesId), s = db.series[pick.seriesId];
+    if (!x || !s || x.toName !== pick.toName || sep(s.relPath).join('/') !== x.from) { job.failed.push({ from: (x && x.from) || pick.seriesId, error: 'changed' }); job.done++; continue; }
+    if (x.status !== 'ok') { job.failed.push({ from: x.from, error: x.status }); job.done++; continue; }
+    const lib = db.libraries[s.libraryId];
+    const root = path.resolve(lib.root), oldRel = s.relPath, newRel = relWithName(oldRel, x.toName);
+    const fromAbs = path.resolve(root, oldRel), toAbs = path.resolve(root, newRel);
+    if (!fromAbs.startsWith(root + path.sep) || !toAbs.startsWith(root + path.sep)) { job.failed.push({ from: x.from, error: 'outside the library folder' }); job.done++; continue; }
+    const [r] = await runOps([{ from: fromAbs, to: toAbs, json: sourceFilesOf(lib, oldRel, newRel, job.metadata) }], (n, file) => { job.file = file; job.progressAt = Date.now(); });
+    job.done++;
+    if (!r || !r.ok) { job.failed.push({ from: x.from, error: (r && r.error) || 'not done' }); continue; }
+    moveFolder(lib, oldRel, newRel, moves);
+    job.renamed++;
+    job.libraries.add(lib.id);
+    for (const j of r.json || []) { if (j.ok) job.json++; else job.failed.push({ from: j.from, error: 'source file: ' + j.error }); }
+    if (job.task) job.task.log(`${x.from} → ${x.toName}`);
+    if (job.renamed % 50 === 0) { store.reindex(); store.saveLibrary(); store.saveProgress(); }
+    await new Promise(r2 => setImmediate(r2));
+  }
+  store.reindex();
+  store.saveLibrary();
+  store.saveProgress();
+  // Download jobs' records of the files they saved follow the new paths
+  if (moves.size) try { require('./downloads').renamedFiles(moves); } catch (e) { console.error('[library] download records after renaming folders:', e.message); }
+}
+
 // A renamed file's book gets the id of its new path; reading progress follows it. Returns the new id.
 function moveBook(b, newRel) {
   const oldId = b.id;
@@ -706,4 +846,4 @@ const EXAMPLES = ['chapter-0.cbz', 'chapter-1.1.cbz', 'chapter-1x1.cbz', 'Chapte
   'chapter-83-the-end.cbz', 'Chapter 5 - Spider-Man.cbz', 'ch_12_the_end.cbz', 'vol.3.cbz', 'ep-04.pdf', 'Saga 001.cbz'];
 function examples() { return EXAMPLES.map(f => ({ from: f, to: proposedName(f) })); }
 
-module.exports = { fixLabelNames, sequenceGuesses, preview, enqueue, waitFor, getJob, proposedName, parse, info, examples, mergeSuggestions, dismissSuggestion, keepApart };
+module.exports = { folderPreview, fixLabelNames, sequenceGuesses, preview, enqueue, waitFor, getJob, proposedName, parse, info, examples, mergeSuggestions, dismissSuggestion, keepApart };
