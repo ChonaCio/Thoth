@@ -1487,13 +1487,14 @@
     if (r.renamed) lines.push(t(r.kind === 'folders' ? 'fold.done' : 'ren.done', { count: r.renamed }));
     if (r.json) lines.push(t(r.kind === 'folders' ? 'fold.doneSources' : 'ren.doneJson', { count: r.json }));
     if (r.deleted) lines.push(t('files.deletedCount', { count: r.deleted }));
-    if (r.moved) lines.push(t('files.movedCount', { count: r.moved }));
+    if (r.moved) lines.push(t(r.kind === 'combine' ? 'comb.done' : 'files.movedCount', { count: r.moved, folder: r.combined ? r.combined.folder : '' }));
     if (r.skipped) lines.push(t('files.repeatsCount', { count: r.skipped }));
     if (!lines.length) lines.push(t('ren.done', { count: 0 }));
     var failed = r.failed || [];
     return '<div class="banner ' + (failed.length || r.status === 'failed' ? 'banner--error' : 'banner--ok') + '"><div>' +
       '<strong>' + esc(lines.join(' ')) + '</strong>' +
       (r.error ? '<p>' + esc(r.error) + '</p>' : '') +
+      (r.combined ? '<p class="small"><a href="#series/' + esc(r.combined.seriesId) + '">' + esc(t('comb.open')) + '</a></p>' : '') +
       (r.foldersDeleted && r.foldersDeleted.length ? '<p class="small">' + esc(t('files.foldersDeleted', { folders: r.foldersDeleted.join(', ') })) + '</p>' : '') +
       (r.repeats && r.repeats.length && !(r.foldersDeleted && r.foldersDeleted.length) ? '<p class="small">' + esc(t('files.repeatsLeft', { files: r.repeats.slice(0, 10).join(', ') + (r.skipped > 10 ? '…' : '') })) + '</p>' : '') +
       (r.foldersKept && r.foldersKept.length ? '<p class="small">' + esc(t('files.foldersKept', { folders: r.foldersKept.join(', ') })) + '</p>' : '') +
@@ -1654,7 +1655,7 @@
   function mergeJobHtml(j) {
     if (!j) return '';
     var p = { percent: j.status === 'queued' ? null : j.progress, done: j.done, total: j.total, etaMs: null, elapsedMs: 0 };
-    return '<div class="card card--wide ren-job" role="status">' + progressBar(p, t(j.status === 'queued' ? 'files.mergeQueued' : 'files.merging'), t('files.mergeProgress', { done: j.done, total: j.total || '…' })) + '</div>';
+    return '<div class="card card--wide ren-job" role="status">' + progressBar(p, t(j.status === 'queued' ? 'files.mergeQueued' : j.kind === 'combine' ? 'comb.started' : 'files.merging'), t('files.mergeProgress', { done: j.done, total: j.total || '…' })) + '</div>';
   }
   function reasonText(g) {
     var d = g.detail || {};
@@ -1670,7 +1671,50 @@
       '<label class="checkbox"><input type="checkbox" data-merge-include="' + esc(name) + '" value="' + w.id + '"' + (included || isTarget ? ' checked' : '') + (isTarget ? ' disabled' : '') + ' />' +
         '<span class="merge-row__what"><a href="#series/' + w.id + '">' + esc(w.title) + '</a>' +
         ' <span class="muted small">' + esc([w.library, w.path, t(w.books === 1 ? 'lib.bookCount1' : 'lib.booksCount', { count: w.books })].filter(Boolean).join(' · ')) + '</span>' +
-        (w.oneshot ? ' <span class="badge">' + esc(t('lib.oneshot')) + '</span>' : '') + '</span></label></li>';
+        (w.oneshot ? ' <span class="badge">' + esc(t('lib.oneshot')) + '</span>' : '') + '</span></label>' +
+      // (the manual list's one-shots: their order is the chapters' order when combined into a new work)
+      (name === 'manual' && w.oneshot ? '<span class="merge-row__order">' +
+        '<button type="button" class="icon-btn icon-btn--small" data-lib="merge-up" data-id="' + w.id + '" title="' + esc(t('comb.up')) + '" aria-label="' + esc(t('comb.up')) + '">' + icon('arrow_upward') + '</button>' +
+        '<button type="button" class="icon-btn icon-btn--small" data-lib="merge-down" data-id="' + w.id + '" title="' + esc(t('comb.down')) + '" aria-label="' + esc(t('comb.down')) + '">' + icon('arrow_downward') + '</button></span>' : '') + '</li>';
+  }
+  // One-shots of the manual list that can be combined into a new work: [works] (2 or more, one library), else null
+  function combinable(st) {
+    var ones = st.manual.filter(function (w) { return w.oneshot; });
+    if (ones.length < 2) return null;
+    return ones.every(function (w) { return w.libraryId === ones[0].libraryId; }) ? ones : [];
+  }
+  // A name for the new work: the words the one-shots' titles start with, else the first one's title
+  function combineName(ones) {
+    var words = ones.map(function (w) { return String(w.title || '').split(/\s+/); });
+    var common = [];
+    for (var i = 0; i < words[0].length; i++) {
+      var wd = words[0][i];
+      if (!words.every(function (x) { return x[i] && x[i].toLowerCase() === wd.toLowerCase(); })) break;
+      common.push(wd);
+    }
+    var name = common.join(' ').replace(/[\s\-–—:,.(\[#]+$/, '').trim();
+    return name.length > 1 ? name : ones[0].title;
+  }
+  function startCombine() {
+    var st = mergeState(), ones = combinable(st);
+    if (!ones || !ones.length) return;
+    openForm({
+      title: t('comb.title', { count: ones.length }), submitLabel: t('comb.go'),
+      fields: [
+        { name: 'name', label: t('comb.name'), value: combineName(ones), help: t('comb.nameHelp', { library: ones[0].library }) },
+        { name: 'title', label: t('comb.workTitle'), value: '', placeholder: t('comb.workTitlePh'), help: t('comb.workTitleHelp') }
+      ],
+      note: t('comb.note') + ' ' + ones.map(function (w, i) { return (i + 1) + '. ' + w.title; }).join(' · '),
+      onSubmit: function (v) {
+        if (!v.name) return Promise.reject(new Error(t('err.combineName')));
+        return api('POST', '/api/files/combine', { library: ones[0].libraryId, name: v.name, title: v.title, order: ones.map(function (w) { return w.id; }) }).then(function (r) {
+          st.job = r.job; st.result = null;
+          A().toast(t('comb.started'));
+          A().renderPage();
+          pollMergeJob();
+        });
+      }
+    });
   }
   /* ---- A merge suggestion as a board (File management and the external catalog) ----
    * Picking the work to keep, ticking works and putting them in separate merges only changes the suggestion's own
@@ -1779,6 +1823,13 @@
       (st.manual.length ? '<ul class="merge-list">' + st.manual.map(function (w) { return mergeRow('manual', w, st.manualTarget, true); }).join('') + '</ul>' +
         '<div class="merge-actions">' + mergeDeleteBox(st, 'manual') + '<button class="btn btn--primary" data-lib="merge-go" data-key="manual"' + (st.manual.length < 2 || !st.manualTarget || st.job ? ' disabled' : '') + '>' + icon('collections') + esc(t('files.mergeN', { count: st.manual.length })) + '</button>' +
         '<button class="btn btn--text" data-lib="merge-clear">' + esc(t('filter.clear')) + '</button></div>' : '') +
+      (function () {
+        // One-shots (single-chapter works) in the list: combined into one new work, each a chapter
+        var ones = combinable(st);
+        if (!ones) return '';
+        return '<div class="merge-combine"><p class="muted small">' + esc(t(ones.length ? 'comb.help' : 'comb.libraries')) + '</p>' +
+          '<button class="btn btn--outline" data-lib="merge-combine"' + (!ones.length || st.job ? ' disabled' : '') + '>' + icon('library_add') + esc(t('comb.button', { count: ones.length || st.manual.filter(function (w) { return w.oneshot; }).length })) + '</button></div>';
+      })() +
       '</section>';
     var toolbar = '<div class="toolbar"><div class="toolbar__group">' +
       '<select class="select select--compact" id="merge-library" aria-label="' + esc(t('ren.library')) + '">' +
@@ -5962,6 +6013,16 @@
         return A().renderPage();
       }
       case 'merge-clear': { var mc = mergeState(); mc.manual = []; mc.manualTarget = null; return A().renderPage(); }
+      case 'merge-combine': return startCombine();
+      case 'merge-up': case 'merge-down': {
+        // (among the list's one-shots: swapped with the one before / after)
+        var mo = mergeState(), list = mo.manual, ones = list.filter(function (x) { return x.oneshot; });
+        var at = ones.map(function (x) { return x.id; }).indexOf(id), to = at + (action === 'merge-up' ? -1 : 1);
+        if (at < 0 || to < 0 || to >= ones.length) return;
+        var a = list.indexOf(ones[at]), b = list.indexOf(ones[to]);
+        list[a] = ones[to]; list[b] = ones[at];
+        return A().renderPage();
+      }
       case 'ren-apply': {
         var rs = renameState();
         var nPick = renameSelectedCount(rs);

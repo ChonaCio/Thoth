@@ -1105,6 +1105,17 @@ async function handle(ctx) {
     if (q.get('wait') === '1') return send(200, await rename.waitFor(job.id));
     return send(202, { job });
   }
+  // POST /api/files/combine { library, name, title?, order: [seriesId] } → 202 { job }: one-shots (single-file works)
+  //   become one work — a new folder `name`, each file a chapter numbered by its place in `order`
+  if (p === '/api/files/combine' && method === 'POST') {
+    requireAdmin();
+    const picks = { library: String(body.library || ''), name: String(body.name || '').trim(), title: typeof body.title === 'string' ? body.title : '', order: Array.isArray(body.order) ? body.order.slice(0, 2000) : [] };
+    if (!picks.name) throw httpError(400, 'combineName');
+    try { rename.combineCheck(picks); } catch (e) { throw httpError(e.status || 400, e.code || 'invalid'); }
+    const job = rename.enqueue(picks, { kind: 'combine', metadata, by: user.username, onDone: fileJobDone(user.username, `combined ${picks.order.length} one-shot(s) into "${picks.name}"`) });
+    if (q.get('wait') === '1') return send(200, await rename.waitFor(job.id));
+    return send(202, { job });
+  }
   // GET /api/files/folders?library=<id|all> → work folders whose names differ from the downloads' naming ("Title",
   //   "Title (Colored)"); capital-letter-only differences aren't listed
   // POST /api/files/folders { items: [{ seriesId, toName }] } or { all: true, library, exclude: [seriesId] } → 202 { job }

@@ -173,7 +173,7 @@ const state = { worker: null, last: null };
 
 const jobView = j => ({
   id: j.id, kind: j.kind, status: j.status, createdAt: j.createdAt, startedAt: j.startedAt || null, finishedAt: j.finishedAt || null,
-  by: j.by || null, total: j.total, done: j.done, renamed: j.renamed, deleted: j.deleted, moved: j.moved, skipped: j.skipped || 0, repeats: j.repeats || [], foldersDeleted: j.foldersDeleted || [], json: j.json, failedCount: j.failed.length, foldersKept: j.foldersKept || [],
+  by: j.by || null, total: j.total, done: j.done, renamed: j.renamed, deleted: j.deleted, moved: j.moved, skipped: j.skipped || 0, repeats: j.repeats || [], foldersDeleted: j.foldersDeleted || [], json: j.json, failedCount: j.failed.length, foldersKept: j.foldersKept || [], combined: j.combined || null,
   failed: j.failed.slice(0, 50), error: j.error || null, libraries: j.libraries ? [...j.libraries] : [], process: j.process || null,
   phase: j.status === 'queued' ? 'waiting' : j.status === 'running' ? j.phase || 'checking' : null, phaseDetail: j.status === 'running' ? j.phaseDetail || null : null,
   file: j.status === 'running' && j.file ? path.basename(j.file) : null, quietSec: j.status === 'running' && j.progressAt ? Math.floor((Date.now() - j.progressAt) / 1000) : 0,
@@ -253,7 +253,7 @@ function setPhase(job, phase, detail) {
   job.phase = phase; job.phaseDetail = detail || null; job.progressAt = Date.now();
   if (job.task && !same) job.task.log(phase === 'sources' ? `reading the folder source "${detail.name}" (${detail.n} of ${detail.of})` : phase === 'files' ? `${job.total} file(s) to go through` : phase);
 }
-const JOB_TITLES = { rename: 'Renaming files', delete: 'Deleting files', merge: 'Merging works', folders: 'Renaming work folders' };
+const JOB_TITLES = { rename: 'Renaming files', delete: 'Deleting files', merge: 'Merging works', folders: 'Renaming work folders', combine: 'Combining one-shots' };
 
 // kind 'rename': picks = [{ bookId, toName }] or { all: true, library, exclude: [bookId] } (every valid proposal)
 // kind 'delete': picks = [{ bookId, replace? }] (replace: delete the file holding this book's proposed name, then
@@ -280,7 +280,7 @@ async function pump() {
       job.task = require('./tasks').start({ kind: 'files', title: `${JOB_TITLES[job.kind] || job.kind}` + (job.by ? ` (by ${job.by})` : ''),
         progress: () => { const v = jobView(job); return { percent: v.progress, done: v.done, total: v.total, phase: v.phase, detail: v.file || null }; } });
       setPhase(job, 'checking');
-      try { await (job.kind === 'delete' ? runDeleteJob(job) : job.kind === 'merge' ? runMergeJob(job) : job.kind === 'folders' ? runFolderJob(job) : runJob(job)); job.status = 'done'; } catch (e) { job.status = 'failed'; job.error = e.message; console.error('[library] rename job failed:', e.message); }
+      try { await (job.kind === 'delete' ? runDeleteJob(job) : job.kind === 'merge' ? runMergeJob(job) : job.kind === 'folders' ? runFolderJob(job) : job.kind === 'combine' ? runCombineJob(job) : runJob(job)); job.status = 'done'; } catch (e) { job.status = 'failed'; job.error = e.message; console.error('[library] rename job failed:', e.message); }
       job.finishedAt = new Date().toISOString();
       for (const f of job.failed.slice(0, 1000)) job.task.log('not done:', f.from, '-', f.error);
       job.task.end(job.status === 'failed' ? 'failed' : 'done', job.status === 'failed' ? job.error : [job.renamed && `renamed ${job.renamed}`, job.deleted && `deleted ${job.deleted}`, job.moved && `moved ${job.moved}`, job.failed.length && `${job.failed.length} not done`].filter(Boolean).join(', ') || 'nothing to do');
@@ -580,6 +580,85 @@ async function runMergeJob(job) {
   store.saveProgress();
 }
 
+/* ---------------- one-shots combined into one work ----------------
+ * kind 'combine': picks = { library, name, title?, order: [seriesId] } — one-shots (each a single file: a chapter)
+ * become one work: a new folder `name` in the library's folder, the files moved into it in that order, each
+ * numbered by its place (1, 2, 3… — kept on the book as an edit, so the order holds whatever the file names
+ * say) and titled as the one-shot was. The one-shots' entries go (their collections get the new work; reading
+ * progress and read lists follow the books). */
+function combineCheck({ library, name, order }) {
+  const lib = db.libraries[library];
+  if (!lib) throw Object.assign(new Error('Library not found'), { status: 404, code: 'notFound' });
+  const ids = [...new Set((Array.isArray(order) ? order : []).filter(id => typeof id === 'string'))];
+  if (ids.length < 2) throw Object.assign(new Error('Pick at least two one-shots'), { status: 400, code: 'combineFew' });
+  for (const id of ids) {
+    const s = db.series[id];
+    if (!s) throw Object.assign(new Error('Series not found'), { status: 404, code: 'notFound' });
+    if (!s.oneshot || s.libraryId !== lib.id) throw Object.assign(new Error('Only one-shots of the same library can be combined'), { status: 400, code: 'combineNotOneshot' });
+  }
+  const folder = require('./naming').safeName(name);
+  const root = path.resolve(lib.root), dir = path.resolve(root, folder);
+  const one = require('./scanner').oneshotSettings(lib);
+  const taken = fs.existsSync(dir) || Object.values(db.series).some(s => s.libraryId === lib.id && !s.oneshot && String(s.relPath || '').toLowerCase() === folder.toLowerCase());
+  if (!dir.startsWith(root + path.sep) || (one.folder && folder.toLowerCase() === String(one.folder).toLowerCase()))
+    throw Object.assign(new Error('That folder name can’t be used'), { status: 400, code: 'combineName' });
+  if (taken) throw Object.assign(new Error('A folder with that name exists already'), { status: 409, code: 'combineExists' });
+  return { lib, ids, folder, dir };
+}
+async function runCombineJob(job) {
+  const { lib, ids, folder, dir } = combineCheck(job.picks);
+  const now = new Date().toISOString();
+  const seriesId = store.stableId(lib.id, 'series', folder);
+  const title = String(job.picks.title || '').trim().slice(0, 300);
+  const t = db.series[seriesId] || { id: seriesId, libraryId: lib.id, relPath: folder, name: folder, oneshot: false, meta: {}, overrides: {}, created: now, updated: now };
+  if (title && title !== folder) t.overrides = Object.assign({}, t.overrides, { title });
+  const plan = [];
+  ids.forEach((id, i) => { const s = db.series[id]; for (const b of store.booksOf(id).slice()) plan.push({ s, b, n: i + 1 }); });
+  job.total = plan.length;
+  setPhase(job, 'files');
+  const names = new Set(), todo = [];
+  for (const x of plan) {
+    const from = absOf(x.b);
+    if (!from) { job.failed.push({ from: x.b.relPath, error: 'changed' }); continue; }
+    if (names.has(x.b.fileName.toLowerCase())) { job.failed.push({ from: x.b.relPath.split(/[\\/]/).join('/'), error: 'exists' }); continue; }
+    names.add(x.b.fileName.toLowerCase());
+    todo.push(Object.assign(x, { newRel: path.join(folder, x.b.fileName), op: { kind: 'move', from, to: path.join(dir, x.b.fileName) } }));
+  }
+  const results = todo.length ? await runOps(todo.map(x => x.op), (n, file) => { job.done = n; job.file = file; job.progressAt = Date.now(); }) : [];
+  const moved = new Map(), emptied = new Set();
+  todo.forEach((x, k) => {
+    const r = results[k] || { ok: false, error: 'not done' };
+    if (!r.ok) { job.failed.push({ from: x.b.relPath.split(/[\\/]/).join('/'), error: r.error }); return; }
+    // (the chapter keeps the one-shot's title, unless that is only its file name)
+    const sTitle = store.seriesMeta(x.s).title;
+    const o = Object.assign({}, x.b.overrides, { number: String(x.n) });
+    if (sTitle && sTitle !== x.b.fileName.replace(/\.[^.]+$/, '') && !o.title) o.title = sTitle;
+    x.b.overrides = o;
+    moved.set(x.b.id, moveBook(x.b, x.newRel));
+    x.b.seriesId = t.id;
+    emptied.add(x.s.id);
+    job.moved++;
+  });
+  job.done = job.total;
+  if (job.moved) {
+    db.series[t.id] = t;
+    t.updated = now;
+    for (const rl of Object.values(db.readlists)) if (rl.bookIds.some(id => moved.has(id))) rl.bookIds = rl.bookIds.map(id => moved.get(id) || id);
+    for (const id of emptied) {
+      if (store.booksOf(id).some(b => b.seriesId === id)) continue; // (a file of it that didn't move: it stays)
+      for (const c of Object.values(db.collections)) if (c.seriesIds.includes(id)) c.seriesIds = [...new Set(c.seriesIds.map(x => (x === id ? t.id : x)))];
+      if (job.metadata) job.metadata.forgetSeries(db.series[id]);
+      delete db.series[id];
+    }
+    job.combined = { seriesId: t.id, folder };
+    if (job.task) job.task.log(`${job.moved} one-shot(s) combined into "${folder}"`);
+  }
+  job.libraries.add(lib.id);
+  store.reindex();
+  store.saveLibrary();
+  store.saveProgress();
+}
+
 /* ---------------- works that look like the same work (merge suggestions) ----------------
  * Two works (series of the same version: Regular with Regular…) are suggested together when their metadata
  * says they're one: matched to the same entry of a metadata site, sharing a link, or sharing a title (main or
@@ -846,4 +925,4 @@ const EXAMPLES = ['chapter-0.cbz', 'chapter-1.1.cbz', 'chapter-1x1.cbz', 'Chapte
   'chapter-83-the-end.cbz', 'Chapter 5 - Spider-Man.cbz', 'ch_12_the_end.cbz', 'vol.3.cbz', 'ep-04.pdf', 'Saga 001.cbz'];
 function examples() { return EXAMPLES.map(f => ({ from: f, to: proposedName(f) })); }
 
-module.exports = { folderPreview, fixLabelNames, sequenceGuesses, preview, enqueue, waitFor, getJob, proposedName, parse, info, examples, mergeSuggestions, dismissSuggestion, keepApart };
+module.exports = { combineCheck, folderPreview, fixLabelNames, sequenceGuesses, preview, enqueue, waitFor, getJob, proposedName, parse, info, examples, mergeSuggestions, dismissSuggestion, keepApart };

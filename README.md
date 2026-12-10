@@ -544,6 +544,15 @@ a title (main or alternative). Different versions (Colored, Raw…) are never su
 as versions of one work. *Not the same* hides a suggestion for good. *Merge works by hand* finds any works by
 title or folder to merge them.
 
+**Combining one-shots into one work.** One-shots (single files, each its own work) can become one work with
+each of them as a chapter: add two or more one-shots of the same library to *Merge works by hand* (or select them
+on the Library page and press *Merge…*), put them in order with the arrows, and press **Combine N one-shots into
+a new work…**. You pick the new folder's name (proposed from the words their titles share) and, optionally, a
+title. The files move into that new folder in the library's folder, numbered 1, 2, 3… in the order listed (kept
+as each chapter's number, whatever the file names say), and each chapter keeps the one-shot's title. Reading
+progress, read lists and collections follow; the one-shots' own entries go. A folder name that already exists
+is refused (merge into that work instead).
+
 **Work folders.** Proposes renaming work folders the way downloads name them: the work's title (as shown, with
 metadata and edits), then its version in brackets — `Title`, `Title (Colored)`, `Title (Raw, Uncensored)` (from
 the work's edition, else the markers in the folder name, e.g. `title [Colored]` → `title (Colored)`). Folders

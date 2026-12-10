@@ -278,6 +278,41 @@ const scanned = async id => until(async () => { const l = (await call('GET', '/a
   ok((await call('GET', '/api/files/works?q=another')).data.works.length === 1, 'a scan afterwards finds the same work, not a new one');
   ok(!(await call('GET', '/api/files/folders')).data.items.some(x => x.seriesId === moved.id), 'it isn’t proposed again');
 
+  // ---- one-shots combined into one work (each a chapter, numbered in the order picked) ----
+  const C = path.join(TMP, 'lib-c');
+  for (const name of ['Spring Tale', 'Autumn Leaves', 'Winter Night']) book(path.join(C, name + '.cbz'));
+  book(path.join(C, 'Taken', 'Chapter 1.cbz'));
+  const LC = (await call('POST', '/api/libraries', { name: 'C', root: C, metadata: { autoFetch: false } })).data.library.id;
+  await scanned(LC);
+  const cw = [];
+  for (const q of ['Spring', 'Autumn', 'Winter', 'Taken']) cw.push(...(await call('GET', `/api/files/works?q=${q}`)).data.works.filter(w => w.libraryId === LC));
+  const one = title => cw.find(w => w.title === title);
+  ok(['Spring Tale', 'Autumn Leaves', 'Winter Night'].every(x => one(x) && one(x).oneshot) && one('Taken') && !one('Taken').oneshot, 'files in a library’s folder are one-shots');
+  const order = [one('Winter Night').id, one('Spring Tale').id, one('Autumn Leaves').id];
+  const winterBook = (await call('GET', `/api/series/${order[0]}`)).data.books[0];
+  await call('PUT', `/api/books/${winterBook.id}/progress`, { page: 1, completed: true });
+  const shelf = (await call('POST', '/api/collections', { name: 'Seasons shelf', seriesIds: [order[1]] })).data.collection;
+  ok((await call('POST', '/api/files/combine', { library: LC, name: 'Seasons', order: [order[0]] })).status === 400 &&
+    (await call('POST', '/api/files/combine', { library: LC, name: 'Seasons', order: [order[0], one('Taken').id] })).status === 400 &&
+    (await call('POST', '/api/files/combine', { library: LC, name: 'Taken', order })).status === 409 &&
+    (await call('POST', '/api/files/combine', { library: LC, name: '', order })).status === 400 &&
+    (await call('POST', '/api/files/combine', { library: LC, name: 'Seasons', order }, bob)).status === 403,
+    'combining needs two one-shots or more of one library, a folder name not taken, an administrator');
+  const cj = (await call('POST', '/api/files/combine?wait=1', { library: LC, name: 'Seasons', title: 'The Seasons', order })).data;
+  ok(cj.status === 'done' && cj.moved === 3 && cj.combined && cj.combined.folder === 'Seasons' && fs.readdirSync(path.join(C, 'Seasons')).length === 3 &&
+    !fs.existsSync(path.join(C, 'Spring Tale.cbz')), `the files moved into the new folder (${fs.readdirSync(path.join(C, 'Seasons')).join(', ')})`);
+  const sw = (await call('GET', `/api/series/${cj.combined.seriesId}`)).data;
+  const chap = sw.books.slice().sort((a, b) => a.numberSort - b.numberSort);
+  ok(sw.series.title === 'The Seasons' && !sw.series.oneshot && chap.map(b => b.number).join() === '1,2,3' && chap.map(b => b.title).join('|') === 'Winter Night|Spring Tale|Autumn Leaves',
+    `one work, each one-shot a chapter numbered in the order picked (${chap.map(b => b.number + ' ' + b.title).join('; ')})`);
+  ok(chap[0].progress && chap[0].progress.completed && !(await call('GET', `/api/series/${order[1]}`)).data.series &&
+    (await call('GET', `/api/collections/${shelf.id}`)).data.collection.series.some(s => s.id === cj.combined.seriesId),
+    'reading progress came along; the one-shots are gone; a collection that had one has the new work');
+  await call('POST', `/api/libraries/${LC}/scan`, {}); await scanned(LC); await wait(300);
+  const sw2 = (await call('GET', `/api/series/${cj.combined.seriesId}`)).data;
+  ok(sw2.series && sw2.books.length === 3 && sw2.books.slice().sort((a, b) => a.numberSort - b.numberSort).map(b => b.title).join('|') === 'Winter Night|Spring Tale|Autumn Leaves' &&
+    !(await call('GET', '/api/files/works?q=Spring')).data.works.some(w => w.libraryId === LC && w.oneshot), 'a scan afterwards finds the same work and chapter order, no one-shots again');
+
   console.log(`\nALL ${passed} FILE MANAGEMENT CHECKS PASSED`);
   srv.kill();
   process.exit(0);
