@@ -210,7 +210,7 @@ function main() {
   if (run.plan) {
     const t0 = Date.now();
     log(`working out what to download for "${run.jobName}"${run.full ? ' (full pass)' : run.only ? ` (retrying ${run.only.length} failed chapter(s))` : ''}…`);
-    try { run.chapters = require('./index').planFor(run.job, { full: Boolean(run.full), only: run.only || null }); }
+    try { const p = require('./index').planFor(run.job, { full: Boolean(run.full), only: run.only || null }); run.chapters = p.chapters; run.covers = p.covers; }
     catch (e) { run.chapters = []; prog.error = 'planning: ' + e.message; log('could not work out what to download:', bugOf(e)); }
     prog.total = run.chapters.length; prog.phase = 'downloading';
     log(run.chapters.length ? `${run.chapters.length} chapter(s) to download (worked out in ${Math.round((Date.now() - t0) / 100) / 10} s)` : 'nothing new to download');
@@ -221,6 +221,35 @@ function main() {
   function summary() {
     const notStarted = Math.max(0, prog.total - prog.done - (cancelling ? prog.discarded || 0 : 0));
     log(`${prog.status}: ${prog.ok} downloaded, ${prog.failed} failed, ${prog.locked} locked${cancelling ? `, ${prog.discarded || 0} dropped (cancelled), ${notStarted} not started` : stopping ? `, ${notStarted} not started` : ''}`);
+  }
+  // 3. The works' covers into their folders (cover.jpg…, the library's folder cover) when a folder has none: the
+  //    copy the catalog keeps on disk, else asked of the site like a page image (its pace, robots.txt)
+  async function saveCovers() {
+    const coverfile = require('../catalog/coverfile');
+    const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' };
+    let saved = 0;
+    for (const c of run.covers || []) {
+      if (stopping) break;
+      let names;
+      try { names = fs.readdirSync(c.folder); } catch { continue; } // (no chapter saved there: no folder)
+      if (names.some(n => /^cover\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(n))) continue;
+      let img = null, why = 'no cover';
+      for (const s of c.sources || []) {
+        try {
+          const kept = await coverfile.read(s.url);
+          const r = kept || await fetcherOf(s.sourceId).get(s.url, { accept: 'image/avif,image/webp,image/*,*/*;q=0.8', headers: s.referer ? { Referer: refererFor(s.referer, s.url) || s.referer } : {} });
+          const type = coverfile.sniff(r.buf) || String(r.type || '').split(';')[0];
+          if (!EXT[type] || r.buf.length > coverfile.MAX_IMAGE) { why = `not an image (${type || 'unknown'})`; continue; }
+          img = { buf: r.buf, ext: EXT[type] };
+          break;
+        } catch (e) { why = whyOf(e); }
+      }
+      if (!img) { log(`${c.title}: cover not saved: ${why}`); continue; }
+      const file = path.join(c.folder, 'cover.' + img.ext), tmp = `${file}.${process.pid}.tmp`;
+      try { fs.writeFileSync(tmp, img.buf); fs.renameSync(tmp, file); saved++; log(`${c.title}: cover saved (${path.basename(file)})`); }
+      catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } log(`${c.title}: cover not saved: ${whyOf(e)}`); }
+    }
+    prog.covers = saved;
   }
   let finished = false;
   function finish() {
@@ -239,9 +268,10 @@ function main() {
       const ch = queue.shift();
       try { await chapter(ch); } catch (e) { log(`${ch.workTitle} ch. ${ch.n}: failed: ${bugOf(e)}`); prog.done++; prog.failed++; }
     }
-  })).then(() => {
+  })).then(async () => {
     if (finished) return;
     if (prog.error) { prog.status = 'failed'; return; } // (couldn't work out what to download)
+    if (!stopping) await saveCovers();
     prog.status = stopping ? 'stopped' : 'done';
     summary();
   }, e => { prog.status = 'failed'; prog.error = e.message; log('failed:', bugOf(e)); }).finally(finish);

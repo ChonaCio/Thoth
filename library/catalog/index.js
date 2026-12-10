@@ -1788,6 +1788,14 @@ async function cover(key) {
   }
   throw last;
 }
+// Where a work's cover comes from (download jobs save it into the work's folder: the run fetches it itself, politely,
+// unless it's kept on disk already): [{ url, referer, sourceId }] — its own site's first, then the sites merged with it
+function coverSources(key) {
+  const w = workByKey(String(key || ''));
+  if (!w) return [];
+  return [w].concat(mergedWith(w.key).map(workByKey).filter(o => o && o.key !== w.key))
+    .filter(x => x.cover && publicUrl(x.cover, ALLOW_LOCAL)).map(x => ({ url: x.cover, referer: coverReferer(x), sourceId: x.sourceId }));
+}
 const mergedWith = key => { const g = Object.values(db.catalogMerges.groups || {}).find(x => (x.keys || []).includes(key)); return g ? g.keys.slice() : []; };
 // A source's icon: the site's own (found by Detect, else its /favicon.ico)
 async function sourceIcon(id) {
@@ -1857,4 +1865,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, info, types, jobs, libraryMatch, worksForSeries, metadataOf, metadataSearch, unmatchLibrary, unmatchedOf, pumpCrawls, changed };
+  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, coverSources, info, types, jobs, libraryMatch, worksForSeries, metadataOf, metadataSearch, unmatchLibrary, unmatchedOf, pumpCrawls, changed };

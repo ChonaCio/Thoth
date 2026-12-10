@@ -106,7 +106,7 @@
   /* ---------------- a job's settings ---------------- */
   function newDraft(workKey) {
     var libs = (A().state.libraries || []);
-    return { name: '', libraryId: libs.length ? libs[0].id : '', enabled: true, sourceOrder: null, listSources: [], autoAll: false, mode: 'priority', versions: ['base'], combined: 'any', concurrency: 2, pageConcurrency: 0,
+    return { name: '', libraryId: libs.length ? libs[0].id : '', enabled: true, sourceOrder: null, listSources: [], autoAll: false, mode: 'priority', versions: ['base'], combined: 'any', saveCover: true, concurrency: 2, pageConcurrency: 0,
       minChapter: null, maxChapter: null, maxPerRun: 0, workOrder: 'title', blacklist: null, schedule: { type: 'daily', hours: 24, time: '03:00', days: [1] }, works: [], _work: workKey || null };
   }
   function openEditor(route) {
@@ -130,6 +130,7 @@
     if (!ed || (!ed.job && !ed.error)) return back + spinner;
     if (ed.error) return back + errorBanner(ed.error);
     var j = ed.job, libs = A().state.libraries || [];
+    if (!libs.length && !A().state.librariesLoaded) return back + spinner; // (the list isn't loaded yet: a page opened directly)
     if (!libs.length) return back + '<div class="banner banner--info">' + esc(t('dl.noLibrary')) + ' <a href="#manage-libraries">' + esc(t('nav.manageLibraries')) + '</a></div>';
     var opt = function (v, label, cur) { return '<option value="' + esc(v) + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + esc(label) + '</option>'; };
     var chk = function (name, value, on, label, hint) { return '<label class="checkbox"' + (hint ? ' title="' + esc(hint) + '"' : '') + '><input type="checkbox" name="' + name + '" value="' + esc(value) + '"' + (on ? ' checked' : '') + ' /><span>' + label + '</span></label>'; };
@@ -141,7 +142,9 @@
       '<div class="dl-checks" role="group" aria-label="' + esc(t('dl.versions')) + '">' + VERSIONS.map(function (v) { return chk('dl-ver', v, j.versions.indexOf(v) !== -1, esc(t('edition.' + v))); }).join('') + '</div>' +
       '<label class="field field--inline dl-combined"><span>' + esc(t('dl.combined')) + '</span><select class="select select--compact" id="dl-combined">' +
         ['any', 'all', 'never'].map(function (o) { return opt(o, t('dl.combined.' + o), j.combined || 'any'); }).join('') + '</select></label>' +
-      '<p class="muted small">' + esc(t('dl.versionsHelp')) + ' ' + esc(t('dl.combinedHelp', { base: t('edition.base') })) + '</p>' +
+      '<p class="muted small">' + esc(t('dl.versionsHelp')) + ' ' + esc(t('dl.combinedHelp', { base: t('edition.base') })) + ' ' + esc(t('dl.versionsSetHelp')) + '</p>' +
+      // The work's cover into its folder (cover.jpg…): the library's folder cover
+      '<label class="checkbox dl-cover"><input type="checkbox" id="dl-save-cover"' + (j.saveCover !== false ? ' checked' : '') + ' /><span><strong>' + esc(t('dl.saveCover')) + '</strong> <span class="muted small">' + esc(t('dl.saveCoverHelp')) + '</span></span></label>' +
       '<h2 class="card__title">' + esc(t('dl.fromSites')) + '</h2>' +
       '<div class="dl-checks">' + sources.map(function (s) { return chk('dl-list', s.id, j.listSources.indexOf(s.id) !== -1, esc(s.name) + ' <span class="muted small">(' + esc(t('cat.srcWorks', { count: s.works })) + ')</span>'); }).join('') + '</div>' +
       '<label class="checkbox dl-auto"><input type="checkbox" id="dl-auto"' + (j.autoAll ? ' checked' : '') + ' /><span><strong>' + esc(t('dl.autoAll')) + '</strong> <span class="muted small">' + esc(t('dl.autoAllHelp')) + '</span></span></label>' +
@@ -316,7 +319,7 @@
       listSources: vals('dl-list'), autoAll: $('#dl-auto').checked, workOrder: $('#dl-order').value,
       sourceOrder: $$('#dl-sources .dl-order__item').filter(function (li) { return $('input', li).checked; }).map(function (li) { return li.dataset.id; }),
       mode: (($$('input[name="dl-mode"]:checked')[0]) || {}).value || 'priority', concurrency: Number($('#dl-conc').value), pageConcurrency: Number($('#dl-page-conc').value) || 0,
-      versions: vals('dl-ver'), combined: ($('#dl-combined') || {}).value || 'any', minChapter: $('#dl-min').value, maxChapter: $('#dl-max').value, maxPerRun: Number($('#dl-per-run').value) || 0,
+      versions: vals('dl-ver'), combined: ($('#dl-combined') || {}).value || 'any', saveCover: !$('#dl-save-cover') || $('#dl-save-cover').checked, minChapter: $('#dl-min').value, maxChapter: $('#dl-max').value, maxPerRun: Number($('#dl-per-run').value) || 0,
       blacklist: { genres: $('#dl-bl-genres').value, tags: $('#dl-bl-tags').value },
       schedule: { type: $('#dl-sched').value, hours: Number($('#dl-hours').value), time: $('#dl-time').value, days: vals('dl-day').map(Number) },
       works: ed.added.map(function (w) { return w.key; })

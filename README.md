@@ -974,6 +974,10 @@ a work's page in the catalog (its **Download** box: add it to a job, or start a 
 - **Work types** (Works tab): which versions to download — Regular, Colored, Raw, Uncensored, Animated, each its
   own work folder (`Title`, `Title (Colored)`…) — and what to do with a version of several types at once
   (`Title (Raw, Uncensored)`): download it when any of its types is ticked (default), only when all are, or never.
+  A site's copy set to another version by hand in the catalog (one site's entry made Colored) is downloaded as that
+  version, into that version's own folder (`Title (Colored)`), not the Regular one's.
+- **Covers:** each work's cover is saved into its folder as `cover.jpg`/`.png`/`.webp` (the library uses it as the
+  work's cover when there's no metadata cover); a folder that already has one keeps it. It can be turned off per job.
 - **Chapters:** a chapter range, at most N chapters per run, and a blacklist of genres and tags.
 - **Schedule:** by hand, every few hours, every day, or on some days, at a time (server time).
 - **Where files go:** into the work's folder when the library already has the work (chapters it has are never

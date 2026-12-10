@@ -154,10 +154,13 @@
     } catch (e) {
       state.libraries = [];
     }
+    var first = !state.librariesLoaded;
+    state.librariesLoaded = true; // (pages that need the list wait for it: an empty list until then isn't "no libraries")
     if (state.user) {
       renderSidebar(); applyTranslations();
-      // Library pages show per-library details (scan button, hidden works link): bring them up to date
-      if (currentRoute() === 'library') renderPage();
+      // Library pages show per-library details (scan button, hidden works link): bring them up to date; the download
+      // job editor was waiting for the list the first time
+      if (currentRoute() === 'library' || (first && currentRoute() === 'downloads')) renderPage();
     }
     return state.libraries;
   }
@@ -445,6 +448,7 @@
     if (window.Reader) Reader.close();
     if (window.LibraryPages && LibraryPages.reset) LibraryPages.reset();
     state.libraries = [];
+    state.librariesLoaded = false;
     try { await Store.logout(); } catch (e) { /* already signed out */ }
     history.replaceState(null, '', location.pathname);
     var s = await Store.session().catch(function () { return {}; });

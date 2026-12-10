@@ -29,6 +29,7 @@ const WORKS = {
     'slow-sea': { title: 'Slow Sea', chapters: [1, 2], premium: [], pages: 6 } }, // (6 pages, each image answered after 1.2 s; held while `hold` is on)
   b: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3], premium: [] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] } }
 };
+const COVER_PNG = png(100, 150, [240, 200, 10], 77);
 const site = http.createServer((req, res) => {
   const u = new URL(req.url, SITE);
   hits.push(u.pathname);
@@ -38,7 +39,7 @@ const site = http.createServer((req, res) => {
   if ((m = /^\/(a|b)\/list$/.exec(u.pathname))) return send(200, Object.keys(WORKS[m[1]]).map(s => `<div class="w"><a href="/${m[1]}/w/${s}">${WORKS[m[1]][s].title}</a></div>`).join(''));
   if ((m = /^\/(a|b)\/w\/([\w-]+)$/.exec(u.pathname)) && WORKS[m[1]][m[2]]) {
     const w = WORKS[m[1]][m[2]];
-    return send(200, `<h1>${w.title}</h1><div class="au"><a>Ana Author</a></div><ul>${w.chapters.slice().reverse().map(n => `<li class="c"><a href="/${m[1]}/w/${m[2]}/${n}">Chapter ${n}</a>${w.premium.includes(n) ? '<span class="coin">50</span>' : ''}</li>`).join('')}</ul>`);
+    return send(200, `${w.cover ? `<meta property="og:image" content="${SITE}/${m[1]}/cover/${m[2]}.png">` : ''}<h1>${w.title}</h1><div class="au"><a>Ana Author</a></div><ul>${w.chapters.slice().reverse().map(n => `<li class="c"><a href="/${m[1]}/w/${m[2]}/${n}">Chapter ${n}</a>${w.premium.includes(n) ? '<span class="coin">50</span>' : ''}</li>`).join('')}</ul>`);
   }
   // Chapter pages: three page images in a reader area (lazy-loaded: data-src)
   if ((m = /^\/(a|b)\/w\/([\w-]+)\/(\d+)$/.exec(u.pathname))) {
@@ -46,6 +47,7 @@ const site = http.createServer((req, res) => {
     const imgs = Array.from({ length: (WORKS[s][slug] || {}).pages || 3 }, (_, i) => i + 1).map(p => s === 'a' ? `/a/img/${slug}/${n}/${p}.png` : `/cdn/${slug}/${n}/${p}.png`);
     return send(200, `<div class="reading-content">${imgs.map(x => `<img src="/loading.gif" data-src="${x}">`).join('')}</div>`);
   }
+  if ((m = /^\/(a|b)\/cover\/([\w-]+)\.png$/.exec(u.pathname))) return send(200, COVER_PNG, 'image/png');
   if ((m = /^\/a\/img\/([\w-]+)\/(\d+)\/(\d)\.png$/.exec(u.pathname))) {
     if (m[1] === 'moon-walk' && m[2] === '2' && m[3] === '2') return send(200, '<html>Image not found</html>'); // (served as HTML)
     if (m[1] === 'sky-ship' && outage) return send(404, 'gone for now'); // (a 5xx would be waited out at length)
@@ -299,6 +301,39 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   ok((await call('GET', `/api/downloads/jobs/${job.id}`)).data.job.worksCount === 0, 'a work taken out of a job (its files stay)');
   ok(fs.existsSync(path.join(folder, 'Chapter 2.cbz')), '…its files are still in the library');
   ok((await call('DELETE', `/api/downloads/jobs/${job.id}`)).status === 200 && (await call('GET', `/api/downloads/jobs/${job.id}`)).status === 404, 'a job deleted');
+  // ---- a site's entry set Colored by hand: that version downloaded into its own folder; covers saved ----
+  WORKS.a['twin-star'] = { title: 'Twin Star', chapters: [1, 2], premium: [], cover: true };
+  WORKS.b['twin-star'] = { title: 'Twin Star', chapters: [1, 2], premium: [], cover: true };
+  fs.mkdirSync(path.join(MEDIA, 'Twin Star'), { recursive: true });
+  fs.writeFileSync(path.join(MEDIA, 'Twin Star', 'Chapter 1.cbz'), makeZip([['p.png', png(120, 160, [9, 60, 30], 3)]]));
+  await call('POST', `/api/libraries/${L}/scan`, {});
+  await call('POST', `/api/catalog/sources/${A.id}/crawl`, { mode: 'full' }); await crawled(A.id);
+  await call('POST', `/api/catalog/sources/${B.id}/crawl`, { mode: 'full' }); await crawled(B.id);
+  let twin = (await call('GET', '/api/catalog?q=twin%20star')).data.items;
+  const twinA = twin.flatMap(i => i.sources).find(s => s.sourceId === A.id).key, twinB = twin.flatMap(i => i.sources).find(s => s.sourceId === B.id).key;
+  if (twin.length > 1 || twin[0].sources.length < 2) await call('POST', '/api/catalog/merge', { keys: [twinA, twinB], primary: twinA });
+  const setEd = await call('PUT', '/api/catalog/work/edition', { key: twinA, source: twinB, editions: ['colored'] });
+  twin = (await call('GET', '/api/catalog?q=twin%20star')).data.items;
+  const twinItem = twin.find(i => (i.versions || []).length);
+  ok(setEd.status === 200 && twinItem && twinItem.versions.map(v => v.edition).join() === 'base,colored', `Site B's entry set Colored by hand: the work has a Regular and a Colored version (${twinItem ? twinItem.versions.map(v => v.edition + ':' + v.sources.join('/')).join(', ') : JSON.stringify(setEd.data)})`);
+  const tj = (await call('POST', '/api/downloads/jobs', { name: 'Twin', libraryId: L, sourceOrder: [A.id, B.id], works: [twinItem.key], versions: ['base', 'colored'], schedule: { type: 'manual' } })).data.job;
+  ok(tj.saveCover === true, 'a job saves the works’ covers into their folders unless told not to');
+  hits.length = 0;
+  await call('POST', `/api/downloads/jobs/${tj.id}/run`, {});
+  const tdone = await finished(tj.id);
+  const regDir = path.join(MEDIA, 'Twin Star'), colDir = path.join(MEDIA, 'Twin Star (Colored)');
+  const regFiles = fs.readdirSync(regDir).sort(), colFiles = fs.existsSync(colDir) ? fs.readdirSync(colDir).sort() : [];
+  ok(regFiles.filter(f => f.endsWith('.cbz')).join() === 'Chapter 1.cbz,Chapter 2.cbz' && colFiles.filter(f => f.endsWith('.cbz')).join() === 'Chapter 1.cbz,Chapter 2.cbz',
+    `the Regular chapters from Site A into "Twin Star", the Colored ones from Site B into "Twin Star (Colored)" (${regFiles.join(', ')} | ${colFiles.join(', ')}; ${tdone.lastStatus})`);
+  ok(hits.includes('/b/w/twin-star/1') && !hits.includes('/a/w/twin-star/1'), 'the Colored chapter 1 came from Site B (the Regular one was in the library already)');
+  ok(regFiles.includes('cover.png') && colFiles.includes('cover.png') && fs.readFileSync(path.join(colDir, 'cover.png')).equals(COVER_PNG), 'the work’s cover saved into each folder as cover.png');
+  const twinSeries = await until(async () => { const r = (await call('GET', '/api/series?limit=50')).data.items.find(s => s.title === 'Twin Star'); return r && r.coverSource === 'folder' && r; }, 20000);
+  ok(twinSeries, 'the library scan afterwards uses it as the work’s folder cover');
+  fs.writeFileSync(path.join(colDir, 'cover.png'), png(10, 10, [1, 1, 1], 5)); // (one of its own now: kept)
+  const mine = fs.readFileSync(path.join(colDir, 'cover.png'));
+  await call('POST', `/api/downloads/jobs/${tj.id}/run`, { full: true }); await until(async () => { const j = (await call('GET', `/api/downloads/jobs/${tj.id}`)).data.job; return !j.run && j.lastRunAt !== tdone.lastRunAt && j; }, 90000);
+  ok(fs.readFileSync(path.join(colDir, 'cover.png')).equals(mine), 'a folder that has a cover keeps it');
+
   await call('POST', '/api/users', { username: 'bob', password: 'bobpass12' });
   const bob = (await call('POST', '/api/login', { username: 'bob', password: 'bobpass12' }, null)).cookie;
   ok((await call('GET', '/api/downloads/jobs', null, bob)).status === 403, 'only administrators see and run downloads');
