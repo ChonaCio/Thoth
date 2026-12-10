@@ -1901,8 +1901,167 @@
         tab('browse', '#catalog', 'travel_explore', 'cat.tabBrowse') +
         tab('merge', '#catalog/merge', 'collections', 'cat.tabSuggestions') + tab('merged', '#catalog/merged', 'done_all', 'cat.tabSaved') +
         tab('sources', '#catalog/sources', 'dataset', 'cat.tabSources') +
+        tab('matches', '#catalog/matches', 'link', 'cm.tab') +
         tab('files', '#catalog/files', 'description', 'cat.tabFiles') +
       '</nav>';
+  }
+
+  /* ---- Catalog → Library matches: every catalog work ↔ library work pair in one place ----
+   * Views: matched pairs (found by a site's address, by title, or set by hand), library works no catalog work is
+   * matched with, and pairs rejected with "Not this work". A match can be confirmed (kept even if titles change),
+   * changed to another library work, removed, or set by hand (a search under the row). */
+  function cmState() {
+    if (!cache.catMatches) cache.catMatches = { view: 'matched', library: '', by: '', q: '', data: null, items: [], loading: false, error: null, pick: null, busy: false };
+    return cache.catMatches;
+  }
+  var onMatchesTab = function () { var r = A().parseRoute(); return r.name === 'catalog' && r.param === 'matches'; };
+  function loadCatMatches(more) {
+    var st = cmState();
+    var offset = more ? st.items.length : 0;
+    st.loading = true; st.error = null;
+    if (!more) st.pick = null;
+    if (onMatchesTab()) A().renderPage();
+    return api('GET', '/api/catalog/matches?' + Store.qs({ view: st.view, library: st.library, by: st.view === 'matched' ? st.by : '', q: st.q, offset: offset, limit: 100 }))
+      .then(function (r) { st.data = r; st.items = more ? st.items.concat(r.items) : r.items; }, function (e) { st.error = e; })
+      .then(function () { st.loading = false; if (onMatchesTab()) A().renderPage(); });
+  }
+  function cmBy(by) {
+    var ic = by === 'manual' ? 'push_pin' : by === 'link' ? 'link' : 'title';
+    return '<span class="badge' + (by === 'title' ? ' badge--warn' : '') + '" title="' + esc(t('cm.byHelp.' + by)) + '">' + icon(ic) + esc(t('cm.by.' + by)) + '</span>';
+  }
+  function cmEdition(e) { return e && e !== 'base' ? ' <span class="badge">' + esc(t('edition.' + e)) + '</span>' : ''; }
+  function cmSeries(s) {
+    return '<a href="#series/' + esc(s.id) + '">' + esc(s.title) + '</a>' + cmEdition(s.edition) + ' <span class="muted small">· ' + esc(s.library) + (s.path ? ' · ' + esc(s.path) : '') + '</span>';
+  }
+  function cmPicker(st) {
+    var p = st.pick;
+    var results = p.loading ? spinner : p.error ? errorBanner(p.error) : !p.results ? '' : !p.results.length ? '<p class="muted small">' + esc(t('cm.pickNone')) + '</p>' :
+      '<ul class="cm-pick-list">' + p.results.map(function (x) {
+        return '<li><button type="button" class="btn btn--text" data-lib="cm-pick" data-value="' + esc(x.value) + '">' + icon(p.mode === 'catalog' ? 'travel_explore' : 'folder') + esc(x.label) + '</button> <span class="muted small">' + esc(x.note) + '</span></li>';
+      }).join('') + '</ul>';
+    return '<div class="cm-picker"><label class="field"><span>' + esc(t(p.mode === 'catalog' ? 'cm.pickCatalog' : 'cm.pickLibrary')) + '</span>' +
+      '<input type="search" id="cm-pick-q" value="' + esc(p.q) + '" autocomplete="off" /></label>' + results +
+      '<button type="button" class="btn btn--text btn--small" data-lib="cm-pick-cancel">' + esc(t('common.cancel')) + '</button></div>';
+  }
+  function catalogMatches() {
+    var st = cmState(), d = st.data, libs = A().state.libraries || [];
+    var c = (d && d.counts) || {};
+    var view = function (id, ic) {
+      return '<button type="button" class="btn btn--pill btn--small ' + (st.view === id ? 'btn--primary' : 'btn--outline') + '" data-lib="cm-view" data-view="' + id + '" aria-pressed="' + (st.view === id) + '">' + icon(ic) + esc(t('cm.view.' + id)) +
+        (c[id] != null ? ' (' + c[id] + ')' : '') + '</button>';
+    };
+    var head = catalogTabs('matches') + '<p class="page-lead">' + esc(t('cm.intro')) + '</p>' +
+      '<div class="cm-views" role="group" aria-label="' + esc(t('cm.tab')) + '">' + view('matched', 'link') + view('library', 'library_books') + view('rejected', 'link_off') + '</div>' +
+      '<div class="toolbar">' +
+        '<label class="search-field">' + icon('search') + '<input type="search" id="cm-q" placeholder="' + esc(t('cm.search')) + '" aria-label="' + esc(t('cm.search')) + '" value="' + esc(st.q) + '" /></label>' +
+        '<div class="toolbar__group">' +
+        '<select class="select select--compact" id="cm-library" aria-label="' + esc(t('ren.library')) + '"><option value="">' + esc(t('nav.allLibraries')) + '</option>' +
+          libs.map(function (l) { return '<option value="' + esc(l.id) + '"' + (st.library === l.id ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('') + '</select>' +
+        (st.view === 'matched' ? '<select class="select select--compact" id="cm-by" aria-label="' + esc(t('cm.byLabel')) + '"><option value="">' + esc(t('cm.byAny')) + '</option>' +
+          ['link', 'title', 'manual'].map(function (b) { return '<option value="' + b + '"' + (st.by === b ? ' selected' : '') + '>' + esc(t('cm.by.' + b)) + '</option>'; }).join('') + '</select>' : '') +
+      '</div></div>';
+    if (st.error) return head + errorBanner(st.error);
+    if (!d) return head + spinner;
+    if (st.view === 'matched' && c.title && !st.by) head += '<p class="notice notice--info small">' + esc(t('cm.titleNote', { count: c.title })) + '</p>';
+    if (!st.items.length) return head + (st.loading ? spinner : emptyState(st.view === 'rejected' ? 'link_off' : 'check', '', t('cm.empty.' + st.view)));
+    var rows = st.items.map(function (r, i) {
+      var id = st.view + ':' + i, picking = st.pick && st.pick.row === id;
+      var acts = '', body;
+      if (st.view === 'matched') {
+        body = '<div class="cm-row__side"><a href="#catalog/work?key=' + encodeURIComponent(r.key) + '">' + esc(r.title) + '</a>' + cmEdition(r.edition) +
+            ' <span class="muted small">· ' + esc(r.sites.join(', ')) + ' · ' + esc(t('cat.chapters', { count: r.chapters })) + '</span></div>' +
+          '<span class="cm-row__arrow" aria-hidden="true">⇄</span><div class="cm-row__side">' + cmSeries(r.series) + '</div>' + cmBy(r.by);
+        acts = (r.by === 'title' ? '<button type="button" class="btn btn--text btn--small" data-lib="cm-confirm" data-row="' + i + '" title="' + esc(t('cm.confirmHelp')) + '">' + icon('push_pin') + esc(t('cm.confirm')) + '</button>' : '') +
+          '<button type="button" class="btn btn--text btn--small" data-lib="cm-change" data-row="' + i + '">' + icon('swap_horiz') + esc(t('cm.change')) + '</button>' +
+          '<button type="button" class="btn btn--text btn--small btn--danger" data-lib="cm-remove" data-row="' + i + '" title="' + esc(t('cat.unmatchHelp')) + '">' + icon('link_off') + esc(t('cat.unmatch')) + '</button>';
+      } else if (st.view === 'library') {
+        body = '<div class="cm-row__side">' + cmSeries(r) + '</div>';
+        acts = '<button type="button" class="btn btn--text btn--small" data-lib="cm-match" data-row="' + i + '">' + icon('add_link') + esc(t('cm.match')) + '</button>';
+      } else {
+        body = '<div class="cm-row__side">' + esc(r.title) + (r.sites.length ? ' <span class="muted small">· ' + esc(r.sites.join(', ')) + '</span>' : '') + '</div>' +
+          '<span class="cm-row__arrow" aria-hidden="true">≠</span><div class="cm-row__side">' + cmSeries(r.series) + '</div>';
+        acts = '<button type="button" class="btn btn--text btn--small" data-lib="cm-undo" data-row="' + i + '">' + icon('undo') + esc(t('cm.undo')) + '</button>';
+      }
+      return '<li class="cm-row"><div class="cm-row__main">' + body + '</div><div class="cm-row__actions">' + acts + '</div>' + (picking ? cmPicker(st) : '') + '</li>';
+    }).join('');
+    var more = st.items.length < d.total ? '<div class="load-more"><button type="button" class="btn btn--outline btn--pill" data-lib="cm-more"' + (st.loading ? ' disabled' : '') + '>' + esc(t('cm.more', { shown: st.items.length, total: d.total })) + '</button></div>' : '';
+    return head + '<p class="muted small">' + esc(t('cm.total', { count: d.total })) + '</p><ul class="cm-list">' + rows + '</ul>' + more;
+  }
+  function cmSearch() {
+    var st = cmState(), p = st.pick;
+    if (!p) return;
+    var q = p.q.trim();
+    if (!q) { p.results = null; return A().renderPage(); }
+    var seq = p.seq = (p.seq || 0) + 1;
+    p.loading = true; A().renderPage();
+    var req = p.mode === 'catalog'
+      ? api('GET', '/api/catalog?' + Store.qs({ q: q, limit: 12 })).then(function (r) {
+          return (r.items || []).reduce(function (all, it) {
+            var vs = it.versions && it.versions.length > 1 ? it.versions : [{ key: it.key, edition: it.edition || 'base' }];
+            return all.concat(vs.map(function (v) { return { value: v.key, label: it.title + (v.edition && v.edition !== 'base' ? ' (' + t('edition.' + v.edition) + ')' : ''), note: (it.sources || []).map(function (s) { return s.name; }).join(', ') + (it.inLibrary ? ' · ' + t('cm.alreadyWith', { title: it.inLibrary.title }) : '') }; }));
+          }, []);
+        })
+      : api('GET', '/api/files/works?' + Store.qs({ q: q })).then(function (r) {
+          return (r.works || []).map(function (w) { return { value: w.id, label: w.title + (w.edition && w.edition !== 'base' ? ' (' + t('edition.' + w.edition) + ')' : ''), note: w.library + ' · ' + w.path }; });
+        });
+    req.then(function (list) { if (p.seq === seq) { p.results = list; p.error = null; } }, function (e) { if (p.seq === seq) p.error = e; })
+      .then(function () { if (p.seq === seq) { p.loading = false; if (onMatchesTab()) { A().renderPage(); var inp = $('#cm-pick-q'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } } } });
+  }
+  function cmAct(method, url, body, done) {
+    var st = cmState();
+    if (st.busy) return;
+    st.busy = true;
+    api(method, url, body).then(function () { A().toast(t(done)); cache.catalog && (cache.catalog.items = null); return loadCatMatches(); }, function (e) { A().toast(A().errMsg(e)); })
+      .then(function () { st.busy = false; });
+  }
+  var cmBound = false;
+  function catalogMatchesMount() {
+    if (cmBound) return;
+    cmBound = true;
+    var qTimer = null, pTimer = null;
+    document.addEventListener('input', function (e) {
+      if (!onMatchesTab()) return;
+      var st = cmState();
+      if (e.target.id === 'cm-q') {
+        st.q = e.target.value; clearTimeout(qTimer);
+        qTimer = setTimeout(function () { loadCatMatches().then(function () { var inp = $('#cm-q'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } }); }, 300);
+      }
+      if (e.target.id === 'cm-pick-q' && st.pick) { st.pick.q = e.target.value; clearTimeout(pTimer); pTimer = setTimeout(cmSearch, 300); }
+    });
+    document.addEventListener('change', function (e) {
+      if (!onMatchesTab()) return;
+      var st = cmState();
+      if (e.target.id === 'cm-library') { st.library = e.target.value; loadCatMatches(); }
+      if (e.target.id === 'cm-by') { st.by = e.target.value; loadCatMatches(); }
+    });
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-lib^="cm-"]');
+      if (!b || !onMatchesTab()) return;
+      var st = cmState(), r = b.dataset.row != null ? st.items[Number(b.dataset.row)] : null;
+      switch (b.dataset.lib) {
+        case 'cm-view': st.view = b.dataset.view; st.items = []; st.data = st.data && Object.assign({}, st.data, { total: 0 }); return loadCatMatches();
+        case 'cm-more': return loadCatMatches(true);
+        case 'cm-confirm': return cmAct('POST', '/api/catalog/matches', { key: r.key, series: r.series.id }, 'cm.confirmedDone');
+        case 'cm-remove':
+          if (!confirm(t('cat.unmatchConfirm', { title: r.series.title }))) return;
+          return cmAct('POST', '/api/catalog/matches/remove', { key: r.key, series: r.series.id }, 'cat.unmatchedDone');
+        case 'cm-undo': return cmAct('POST', '/api/catalog/in-library/unmatch', { key: r.key, series: r.series.id, undo: true }, 'cat.rematchedDone');
+        case 'cm-change': case 'cm-match': {
+          var row = st.view + ':' + b.dataset.row;
+          st.pick = { row: row, item: r, mode: b.dataset.lib === 'cm-match' ? 'catalog' : 'library', q: b.dataset.lib === 'cm-match' ? r.title : '', results: null };
+          A().renderPage();
+          var inp = $('#cm-pick-q'); if (inp) inp.focus();
+          if (st.pick.q) cmSearch();
+          return;
+        }
+        case 'cm-pick-cancel': st.pick = null; return A().renderPage();
+        case 'cm-pick': {
+          var p = st.pick; if (!p) return;
+          var body = p.mode === 'catalog' ? { key: b.dataset.value, series: p.item.id } : { key: p.item.key, series: b.dataset.value };
+          return cmAct('POST', '/api/catalog/matches', body, 'cm.matchedDone');
+        }
+      }
+    });
   }
   function catState() {
     if (!cache.catalog) {
@@ -4005,11 +4164,13 @@
       if ((route.param === 'merge' || route.param === 'merged') && isAdmin()) return catalogMerge(route.param);
       if (route.param === 'sources' && isAdmin()) return catalogSources();
       if (route.param === 'files' && isAdmin()) return catalogFiles();
+      if (route.param === 'matches' && isAdmin()) return catalogMatches();
       return catalogBrowse();
     },
     mount: function (el, route) {
       if (!route.param) return catalogBrowseMount(el);
       if (route.param === 'files') return catalogFilesMount(el);
+      if (route.param === 'matches') return catalogMatchesMount(el);
       if (route.param !== 'merge' && route.param !== 'merged') return;
       bindBoards();
       drawCoverCompare();
@@ -4049,6 +4210,7 @@
       if (route.param === 'merge' || route.param === 'merged') { var ms = catMergeState(); if (!ms.data && !ms.loading) loadCatMerge(); return; }
       if (route.param === 'sources') return loadCatSources();
       if (route.param === 'files') return loadCatFiles();
+      if (route.param === 'matches') return loadCatMatches();
       var st = catState();
       api('GET', '/api/catalog/facets').then(function (r) { st.facets = r; if (isCatalogRoute() && !A().parseRoute().param) { A().renderPage(); } }, function () {});
       if (!st.items) fetchCatalog();

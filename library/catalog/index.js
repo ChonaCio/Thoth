@@ -765,19 +765,21 @@ function libraryIndex() {
   if (libIndexMemo.ver === ver) return libIndexMemo.idx;
   const byTitle = new Map(), byLink = new Map(), bySite = new Map();
   const unmatched = new Map(); // a site's work key → the library works said not to be it (catalogUnmatched)
+  const manual = new Map(); // a site's work key → the library work it was matched with by hand (catalogMatched)
   // sig: a fingerprint of everything here and of the works' titles as shown — the same after a save that changed
   // nothing the catalog shows (a work's summary, a rating), so the catalog's matches and answers are kept
   const h = crypto.createHash('sha1');
   for (const s of Object.values(db.series)) {
     if (s.hidden) continue;
     for (const k of s.catalogUnmatched || []) { if (!unmatched.has(k)) unmatched.set(k, new Set()); unmatched.get(k).add(s.id); }
+    for (const k of s.catalogMatched || []) manual.set(k, s.id);
     const k = seriesKeysOf(s);
     h.update(k.sig);
     for (const t of k.titles) if (!byTitle.has(t)) { byTitle.set(t, s.id); h.update('t' + t + '\0'); }
     for (const [u, x] of k.links) { byLink.set(u, s.id); if (x) bySite.set(x, s.id); }
     for (const x of k.matches) bySite.set(x, s.id);
   }
-  libIndexMemo = { ver, idx: { byTitle, byLink, bySite, unmatched, sig: h.digest('hex').slice(0, 16) } };
+  libIndexMemo = { ver, idx: { byTitle, byLink, bySite, unmatched, manual, sig: h.digest('hex').slice(0, 16) } };
   return libIndexMemo.idx;
 }
 // A library work's part of the index, kept while its metadata is the same object (store.seriesMeta is memoized
@@ -786,12 +788,12 @@ const seriesKeys = new WeakMap();
 function seriesKeysOf(s) {
   const m = store.seriesMeta(s), matches = (s.provider && s.provider.matches) || [];
   let k = seriesKeys.get(m);
-  if (!k || k.matchList !== matches || k.unmatched !== s.catalogUnmatched || k.name !== s.name) {
+  if (!k || k.matchList !== matches || k.unmatched !== s.catalogUnmatched || k.manual !== s.catalogMatched || k.name !== s.name) {
     const titles = [...new Set([m.title, s.name].concat(m.altTitles || []).map(t => normTitle(t)).filter(t => t && t.length > 1))];
     const links = (m.links || []).map(u => { const x = fromUrl(u); return [String(u).replace(/\/+$/, '').toLowerCase(), x ? x.provider + ':' + x.id : null]; });
     const ids = matches.map(x => x.provider + ':' + x.id);
-    k = { titles, links, matches: ids, matchList: matches, unmatched: s.catalogUnmatched, name: s.name,
-      sig: [s.id, m.title, (s.catalogUnmatched || []).join(','), links.map(l => l[0]).join(' '), ids.join(' ')].join('\0') + '\n' };
+    k = { titles, links, matches: ids, matchList: matches, unmatched: s.catalogUnmatched, manual: s.catalogMatched, name: s.name,
+      sig: [s.id, m.title, (s.catalogUnmatched || []).join(','), (s.catalogMatched || []).join(','), links.map(l => l[0]).join(' '), ids.join(' ')].join('\0') + '\n' };
     seriesKeys.set(m, k);
   }
   return k;
@@ -814,6 +816,9 @@ function libraryMatch(w) {
   const idx = libraryIndex();
   const no = idx.unmatched.get(w.key);
   const okId = id => (id && !(no && no.has(id)) ? id : null);
+  // (matched by hand — Catalog → Library matches — first: it wins over every automatic way)
+  const byHand = okId(idx.manual.get(w.key));
+  if (byHand && db.series[byHand]) return { seriesId: byHand, by: 'manual' };
   const k = matchKeysOf(w);
   for (const x of k.ids) { const id = okId(idx.bySite.get(x)); if (id) return { seriesId: id, by: 'link' }; }
   const byLink = k.link && okId(idx.byLink.get(k.link));
@@ -842,6 +847,11 @@ function unmatchLibrary(key, seriesId, { undo = false } = {}) {
     keys = members.filter(m => (libraryMatch(m) || {}).seriesId === seriesId).map(m => m.key);
     if (!keys.length) keys = it.sources.map(x => x.key);
     for (const k of keys) list.add(k);
+    // (a match set by hand for these entries is taken back too)
+    if ((s.catalogMatched || []).some(k => keys.includes(k))) {
+      const rest = s.catalogMatched.filter(k => !keys.includes(k));
+      if (rest.length) s.catalogMatched = rest; else delete s.catalogMatched;
+    }
   }
   if (list.size) s.catalogUnmatched = [...list]; else delete s.catalogUnmatched;
   store.saveLibrary({ series: s });
@@ -853,6 +863,96 @@ function unmatchedOf(s) {
     const w = workByKey(k);
     return { key: k, title: w ? w.title : k, source: w ? (db.catalogSources[w.sourceId] || {}).name || w.sourceId : null };
   });
+}
+
+/* ---------------- Catalog → Library matches: every match in one place ----------------
+ * A match is a catalog work's version (its sites' entries) ↔ a library work: found by a site's address or id
+ * ('link'), by title ('title'), or set by hand ('manual': s.catalogMatched, the entries' keys — wins over the
+ * others). "Not this work" (s.catalogUnmatched) keeps an entry from ever matching that library work. */
+const seriesRow = s => {
+  const m = store.seriesMeta(s);
+  return { id: s.id, title: m.title, edition: m.edition || 'base', libraryId: s.libraryId, library: (db.libraries[s.libraryId] || {}).name || '', path: s.relPath || '' };
+};
+// Every version of every catalog work that has a library match: [{ key, title, edition, sites, chapters, by, series }]
+function matchedRows() {
+  const items = catalogItems();
+  const out = [], seen = new Set();
+  for (const it of items) {
+    for (const v of it.versions && it.versions.length ? it.versions : [{ key: it.key, unitKey: it.key, edition: it.edition || 'base' }]) {
+      const x = itemsMemo.byKey.get(v.unitKey || v.key) || it;
+      if (seen.has(x.key)) continue;
+      seen.add(x.key);
+      if (!x.inLibrary || !db.series[x.inLibrary.seriesId]) continue;
+      out.push({ key: x.key, workKey: it.key, title: it.title, edition: v.edition || 'base', sites: [...new Set(x.sources.map(s => s.name))], chapters: x.chapters || 0,
+        by: x.inLibrary.by, series: seriesRow(db.series[x.inLibrary.seriesId]) });
+    }
+  }
+  return out;
+}
+// view: 'matched' (catalog work ↔ library work), 'library' (library works no catalog work is matched with),
+// 'rejected' ("Not this work"). Filters: library, by ('link' | 'title' | 'manual'), q (words of either title).
+// → { view, total, offset, items, counts: { matched, title, manual, library, rejected } }
+function libraryMatches({ view = 'matched', library = '', by = '', q = '', offset = 0, limit = 100 } = {}) {
+  const words = normTitle(q).split(' ').filter(Boolean);
+  const has = (...texts) => { if (!words.length) return true; const all = normTitle(texts.filter(Boolean).join(' ')); return words.every(w => all.includes(w)); };
+  const inLib = s => !library || s.libraryId === library;
+  const matched = matchedRows();
+  const matchedIds = new Set(matched.map(r => r.series.id));
+  const libraryRows = Object.values(db.series).filter(s => !s.hidden && !matchedIds.has(s.id)).map(seriesRow);
+  const rejected = [];
+  for (const s of Object.values(db.series)) {
+    if (s.hidden || !(s.catalogUnmatched || []).length) continue;
+    for (const u of unmatchedOf(s)) rejected.push({ key: u.key, title: u.title, sites: u.source ? [u.source] : [], series: seriesRow(s) });
+  }
+  const sortBy = f => (a, b) => store.collator.compare(f(a), f(b));
+  const lists = {
+    matched: matched.filter(r => inLib(r.series) && (!by || r.by === by) && has(r.title, r.series.title)).sort(sortBy(r => r.title + '\0' + r.edition)),
+    library: libraryRows.filter(r => inLib(r) && has(r.title, r.path)).sort(sortBy(r => r.title)),
+    rejected: rejected.filter(r => inLib(r.series) && has(r.title, r.series.title)).sort(sortBy(r => r.title))
+  };
+  const list = lists[view] || lists.matched;
+  const off = Math.max(0, Number(offset) || 0), lim = Math.max(1, Math.min(500, Number(limit) || 100));
+  return {
+    view: lists[view] ? view : 'matched', total: list.length, offset: off, items: list.slice(off, off + lim),
+    counts: { matched: matched.length, title: matched.filter(r => r.by === 'title').length, manual: matched.filter(r => r.by === 'manual').length,
+      library: libraryRows.length, rejected: rejected.length }
+  };
+}
+// Match a catalog work's version (key: its version's key, or a site's entry) with a library work by hand: its sites'
+// entries are that work's and no other's from now on (a "Not this work" for that pair is taken back).
+// → { key, seriesId, entries }
+function setLibraryMatch(key, seriesId) {
+  const s = db.series[seriesId];
+  if (!s || s.hidden) throw Object.assign(new Error('Series not found'), { status: 404, code: 'notFound' });
+  catalogItems();
+  const it = itemByKey(key);
+  if (!it) throw Object.assign(new Error('That work is not in the catalog'), { status: 404, code: 'notFound' });
+  const entries = (it._view || it).sources.map(x => x.key);
+  const changed = [];
+  for (const o of Object.values(db.series)) {
+    if (o === s || !(o.catalogMatched || []).some(k => entries.includes(k))) continue;
+    const rest = o.catalogMatched.filter(k => !entries.includes(k));
+    if (rest.length) o.catalogMatched = rest; else delete o.catalogMatched;
+    changed.push(o);
+  }
+  s.catalogMatched = [...new Set((s.catalogMatched || []).concat(entries))];
+  const un = (s.catalogUnmatched || []).filter(k => !entries.includes(k));
+  if (un.length) s.catalogUnmatched = un; else delete s.catalogUnmatched;
+  for (const o of changed.concat(s)) store.saveLibrary({ series: o });
+  return { key: it.key, seriesId: s.id, entries };
+}
+// Take a match away: a match set by hand is forgotten, and the pair is marked "Not this work" (so it isn't found
+// again automatically). → { unmatched }
+function clearLibraryMatch(key, seriesId) {
+  const s = db.series[seriesId];
+  if (!s) throw Object.assign(new Error('Series not found'), { status: 404, code: 'notFound' });
+  const it = itemByKey(key);
+  const entries = it ? (it._view || it).sources.map(x => x.key) : [key];
+  if ((s.catalogMatched || []).some(k => entries.includes(k))) {
+    const rest = s.catalogMatched.filter(k => !entries.includes(k));
+    if (rest.length) s.catalogMatched = rest; else delete s.catalogMatched;
+  }
+  return unmatchLibrary(key, seriesId);
 }
 
 // The other way round: the catalog works matched with these library works (a library work's page links to them).
@@ -1865,4 +1965,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, coverSources, info, types, jobs, libraryMatch, worksForSeries, metadataOf, metadataSearch, unmatchLibrary, unmatchedOf, pumpCrawls, changed };
+  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, coverSources, info, types, jobs, libraryMatch, libraryMatches, setLibraryMatch, clearLibraryMatch, worksForSeries, metadataOf, metadataSearch, unmatchLibrary, unmatchedOf, pumpCrawls, changed };

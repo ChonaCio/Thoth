@@ -939,6 +939,15 @@ async function handle(ctx) {
     if (p === '/api/catalog/in-library/unmatch' && method === 'POST') {
       return send(200, catalog.unmatchLibrary(String((body || {}).key || ''), String((body || {}).series || ''), { undo: Boolean((body || {}).undo) }));
     }
+    // ---- Library matches (catalog work ↔ library work) ----
+    // GET  /api/catalog/matches?view=matched|library|rejected&library=&by=link|title|manual&q=&offset=&limit=
+    // POST /api/catalog/matches { key, series }          → match by hand (also "Confirm" a match found by title)
+    // POST /api/catalog/matches/remove { key, series }   → not matched any more ("Not this work")
+    if (p === '/api/catalog/matches' && method === 'GET') {
+      return send(200, catalog.libraryMatches({ view: q.get('view') || 'matched', library: q.get('library') || '', by: q.get('by') || '', q: q.get('q') || '', offset: q.get('offset'), limit: q.get('limit') }));
+    }
+    if (p === '/api/catalog/matches' && method === 'POST') return send(200, catalog.setLibraryMatch(String((body || {}).key || ''), String((body || {}).series || '')));
+    if (p === '/api/catalog/matches/remove' && method === 'POST') return send(200, catalog.clearLibraryMatch(String((body || {}).key || ''), String((body || {}).series || '')));
     if (p === '/api/catalog/cover' && method === 'GET') {
       const img = await catalog.cover(String(q.get('key') || ''));
       await sendImage(req, res, img.buf, img.type, img.etag);

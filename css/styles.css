@@ -1328,3 +1328,16 @@ p.merge-group__cmp { flex-direction: row; align-items: center; gap: 6px; }
 .cards--stack { min-width: 0; max-width: 100%; }
 .sf-table-wrap { display: block; width: 100%; }
 #sf-table { min-width: 0; max-width: 100%; }
+/* Catalog → Library matches */
+.cm-views { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.cm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.cm-row__main { flex: 1 1 420px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.cm-row__side { min-width: 0; overflow-wrap: anywhere; }
+.cm-row__side a { font-weight: 500; }
+.cm-row__arrow { color: var(--text-muted); }
+.cm-row__actions { display: flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
+.cm-row .badge svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 3px; fill: currentColor; }
+.cm-picker { flex: 1 1 100%; border-top: 1px solid var(--border); margin-top: 6px; padding-top: 8px; }
+.cm-picker .field { margin-bottom: 6px; }
+.cm-pick-list { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 2px; }

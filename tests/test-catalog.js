@@ -12,6 +12,7 @@ const { makeZip, png } = (() => { const src = fs.readFileSync(path.join(__dirnam
 const book = f => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, makeZip([['p.png', png(10, 15, [90, 60, 30], 1)]])); };
 // The library already has "Blue Moon" chapters 1 and 2
 book(path.join(MEDIA, 'Blue Moon', 'Chapter 1.cbz')); book(path.join(MEDIA, 'Blue Moon', 'Chapter 2.cbz'));
+book(path.join(MEDIA, 'Quiet Harbor', 'Chapter 1.cbz')); // (a library work no catalog work matches: Library matches)
 
 /* ---------------- the fake sites ---------------- */
 const SITE_PORT = 3998, SITE = `http://127.0.0.1:${SITE_PORT}`;
@@ -632,6 +633,38 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
     const back = (await call('GET', '/api/catalog?limit=50')).data.items;
     ok(back.find(it => it.key === blue.key).inLibrary && back.filter(it => it.inLibrary).length === 2 && !(await call('GET', `/api/catalog/in-library?series=${sid}`)).data.unmatched.length,
       '…and Undo matches them again');
+    // ---- Catalog → Library matches: every match in one place; matched, changed and removed by hand ----
+    const M = async (qs, who) => call('GET', '/api/catalog/matches?' + qs, null, who);
+    const m0 = (await M('view=matched')).data, lib0 = (await M('view=library')).data;
+    const harbor = lib0.items.find(s => s.title === 'Quiet Harbor');
+    ok((await M('view=matched', bob)).status === 403 && (await call('POST', '/api/catalog/matches', { key: blue.key, series: sid }, bob)).status === 403 &&
+      m0.total === 2 && m0.items.every(r => r.series.id === sid && r.by === 'title' && r.sites.length === 1) && m0.counts.title === 2 && m0.counts.manual === 0 &&
+      harbor && !lib0.items.some(s => s.id === sid) && lib0.counts.library === 1 && (await M('view=matched&by=link')).data.total === 0 && (await M('view=matched&q=nothing+like+it')).data.total === 0,
+      `Library matches: the matched pairs (how each was found), the library works without one; administrators only (${m0.items.map(r => r.title + ' · ' + r.sites.join() + ' · ' + r.by).join('; ')})`);
+    const other = cat.items.find(it => !it.inLibrary && it.title !== 'Secret');
+    const set1 = await call('POST', '/api/catalog/matches', { key: other.key, series: harbor.id });
+    const otherNow = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(other.key)}`)).data.work;
+    const m1 = (await M('view=matched&by=manual')).data;
+    ok(set1.status === 200 && otherNow.inLibrary && otherNow.inLibrary.seriesId === harbor.id && otherNow.inLibrary.by === 'manual' && m1.total === 1 && m1.items[0].series.title === 'Quiet Harbor' &&
+      !(await M('view=library')).data.items.some(s => s.id === harbor.id) && (await call('POST', '/api/catalog/matches', { key: 'nope', series: harbor.id })).status === 404 &&
+      (await call('POST', '/api/catalog/matches', { key: other.key, series: 'nope' })).status === 404,
+      `matched by hand: “${other.title}” ↔ Quiet Harbor (shown as by hand; the work leaves the unmatched list)`);
+    // Changed: a match by hand wins over one by title; removing it gives the title match back, and keeps that pair apart
+    await call('POST', '/api/catalog/matches', { key: blue.key, series: harbor.id });
+    const blueHand = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(blue.key)}`)).data.work.inLibrary;
+    const rm = await call('POST', '/api/catalog/matches/remove', { key: blue.key, series: harbor.id });
+    const blueBack = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(blue.key)}`)).data.work.inLibrary;
+    const rej = (await M('view=rejected')).data;
+    ok(blueHand && blueHand.seriesId === harbor.id && blueHand.by === 'manual' && rm.status === 200 && blueBack && blueBack.seriesId === sid && blueBack.by === 'title' &&
+      rej.total === 1 && rej.items[0].series.id === harbor.id && rej.items[0].title === 'Blue Moon',
+      `changed by hand (wins over the title match: ${blueHand && blueHand.by}); removed: back to the title match (${blueBack && blueBack.by}), the removed pair listed as “Not this work”`);
+    // (put back as it was for what follows)
+    await call('POST', '/api/catalog/in-library/unmatch', { series: harbor.id, key: rej.items[0].key, undo: true });
+    await call('POST', '/api/catalog/matches/remove', { key: other.key, series: harbor.id });
+    await call('POST', '/api/catalog/in-library/unmatch', { series: harbor.id, key: other.key, undo: true });
+    const end = (await M('view=matched')).data;
+    ok(end.total === 2 && end.counts.manual === 0 && end.counts.rejected === 0 && !(await call('GET', `/api/catalog/work?key=${encodeURIComponent(other.key)}`)).data.work.inLibrary,
+      'a match removed and its “Not this work” undone: as before');
     // The external catalog as a metadata site (off by default): the library work gets the matched catalog work's
     // metadata — no title search, no other site asked (all others turned off here)
     const provs = (await call('GET', '/api/metadata/providers')).data.providers;

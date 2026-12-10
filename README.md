@@ -606,6 +606,14 @@ sites added as **sources**, with its metadata and chapter list.
   matched with that library work again (the next way of matching is tried instead), so the catalog, its missing
   chapters and downloads no longer treat them as the same work. The library work's page lists them as *Not
   matched* with **Undo**; the choice is kept with the work's edits (backups, and a work whose folder comes back).
+- **Library matches tab (administrators):** every catalog work ↔ library work match in one place, per version
+  (a work's Colored version is matched with the library's Colored work). Three lists: **Matched** (each pair with
+  how it was found: *by link*, *by title* — worth checking, a note says how many — or *by hand*), **Library works
+  without a match**, and **Marked "Not this work"**; search, a library filter and (for matched) a *matched by*
+  filter. Actions: **Confirm** a title match (kept even if a title changes later), **Change** it to another library
+  work, **Not this work**, **Match…** a library work with a catalog work picked by search, and **Match again** for
+  a removed pair. A match set by hand wins over the automatic ones; removing it gives the automatic match back (and
+  marks that pair *Not this work*). Matches set by hand are kept with the work's edits, like *Not this work*.
 - **Merge tab (administrators):** the same work found on several sites (or twice on one) can become one catalog
   entry: the main one's title, cover and summary, every site's chapters. **Certain matches are merged without
   asking**, after every crawl: the same MangaDex entry, or the same title *and* an author or another title in
