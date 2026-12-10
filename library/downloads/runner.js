@@ -29,7 +29,7 @@ function main() {
   try { os.setPriority(process.pid, os.constants.priority.PRIORITY_LOW); } catch { /* not allowed here */ }
   const state = read('state.json', { chapters: {} });
   if (!state.chapters) state.chapters = {};
-  const prog = { runId: run.runId, jobId: run.jobId, pid: process.pid, status: 'running', phase: run.plan ? 'planning' : 'downloading', full: Boolean(run.full), startedAt: new Date().toISOString(), heartbeatAt: null, finishedAt: null,
+  const prog = { runId: run.runId, jobId: run.jobId, pid: process.pid, status: 'running', phase: run.plan ? 'planning' : 'downloading', full: Boolean(run.full), coversOnly: Boolean(run.coversOnly), covers: 0, startedAt: new Date().toISOString(), heartbeatAt: null, finishedAt: null,
     total: (run.chapters || []).length, done: 0, ok: 0, failed: 0, locked: 0, bytes: 0, current: [], error: null };
   const save = () => { prog.heartbeatAt = new Date().toISOString(); prog.mem = require('../procstats').own(); try { writeJson('progress.json', prog); } catch (e) { console.error('[downloads] progress:', e.message); } };
   let stopping = false, cancelling = false;
@@ -209,32 +209,45 @@ function main() {
   //    read from disk, read-only
   if (run.plan) {
     const t0 = Date.now();
-    log(`working out what to download for "${run.jobName}"${run.full ? ' (full pass)' : run.only ? ` (retrying ${run.only.length} failed chapter(s))` : ''}…`);
-    try { const p = require('./index').planFor(run.job, { full: Boolean(run.full), only: run.only || null }); run.chapters = p.chapters; run.covers = p.covers; }
+    log(run.coversOnly ? `looking for the folders of "${run.jobName}" without a cover…` : `working out what to download for "${run.jobName}"${run.full ? ' (full pass)' : run.only ? ` (retrying ${run.only.length} failed chapter(s))` : ''}…`);
+    try { const p = require('./index').planFor(run.job, { full: Boolean(run.full), only: run.only || null, coversOnly: Boolean(run.coversOnly) }); run.chapters = p.chapters; run.covers = p.covers; }
     catch (e) { run.chapters = []; prog.error = 'planning: ' + e.message; log('could not work out what to download:', bugOf(e)); }
-    prog.total = run.chapters.length; prog.phase = 'downloading';
-    log(run.chapters.length ? `${run.chapters.length} chapter(s) to download (worked out in ${Math.round((Date.now() - t0) / 100) / 10} s)` : 'nothing new to download');
+    prog.total = run.coversOnly ? (run.covers || []).length : run.chapters.length; prog.phase = 'downloading';
+    const took = `worked out in ${Math.round((Date.now() - t0) / 100) / 10} s`;
+    if (run.coversOnly) log((run.covers || []).length ? `${run.covers.length} folder(s) without a cover (${took})` : 'no folder of the job’s works is missing its cover');
+    else log(run.chapters.length ? `${run.chapters.length} chapter(s) to download (${took})` : 'nothing new to download');
     save();
   }
   log(`download run of "${run.jobName}": ${run.chapters.length} chapter(s), ${chapterLanes} at a time, ${pageLanes ? `${pageLanes} page(s) at once each` : 'pages as many at once as each site allows'}, ${run.mode === 'quality' ? 'best quality' : 'in the job\'s source order'} (pid ${process.pid})`);
   const queue = run.chapters.slice();
   function summary() {
+    if (run.coversOnly) { log(`${prog.status}: ${prog.covers || 0} cover(s) saved`); return; }
     const notStarted = Math.max(0, prog.total - prog.done - (cancelling ? prog.discarded || 0 : 0));
     log(`${prog.status}: ${prog.ok} downloaded, ${prog.failed} failed, ${prog.locked} locked${cancelling ? `, ${prog.discarded || 0} dropped (cancelled), ${notStarted} not started` : stopping ? `, ${notStarted} not started` : ''}`);
   }
   // 3. The works' covers into their folders (cover.jpg…, the library's folder cover) when a folder has none: the
-  //    copy the catalog keeps on disk, else asked of the site like a page image (its pace, robots.txt)
+  //    matched library work's own cover (c.file: "use the matched work's metadata"), else the copy the catalog keeps
+  //    on disk, else asked of the site like a page image (its pace, robots.txt)
   async function saveCovers() {
     const coverfile = require('../catalog/coverfile');
     const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' };
     let saved = 0;
     for (const c of run.covers || []) {
       if (stopping) break;
+      if (run.coversOnly) { prog.done++; setLabel('cover', `${c.title} · cover`); }
       let names;
       try { names = fs.readdirSync(c.folder); } catch { continue; } // (no chapter saved there: no folder)
       if (names.some(n => /^cover\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(n))) continue;
-      let img = null, why = 'no cover';
-      for (const s of c.sources || []) {
+      let img = null, why = 'no cover', from = '';
+      if (c.file) {
+        try {
+          const buf = fs.readFileSync(c.file);
+          const type = coverfile.sniff(buf);
+          if (EXT[type] && buf.length <= coverfile.MAX_IMAGE) { img = { buf, ext: EXT[type] }; from = ', the library work’s'; }
+          else why = `the library work’s cover is not an image (${type || 'unknown'})`;
+        } catch (e) { why = 'the library work’s cover: ' + whyOf(e); }
+      }
+      for (const s of img ? [] : c.sources || []) {
         try {
           const kept = await coverfile.read(s.url);
           const r = kept || await fetcherOf(s.sourceId).get(s.url, { accept: 'image/avif,image/webp,image/*,*/*;q=0.8', headers: s.referer ? { Referer: refererFor(s.referer, s.url) || s.referer } : {} });
@@ -246,10 +259,12 @@ function main() {
       }
       if (!img) { log(`${c.title}: cover not saved: ${why}`); continue; }
       const file = path.join(c.folder, 'cover.' + img.ext), tmp = `${file}.${process.pid}.tmp`;
-      try { fs.writeFileSync(tmp, img.buf); fs.renameSync(tmp, file); saved++; log(`${c.title}: cover saved (${path.basename(file)})`); }
+      try { fs.writeFileSync(tmp, img.buf); fs.renameSync(tmp, file); saved++; prog.covers = saved; log(`${c.title}: cover saved (${path.basename(file)}${from})`); }
       catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } log(`${c.title}: cover not saved: ${whyOf(e)}`); }
     }
+    setLabel('cover', null);
     prog.covers = saved;
+    if (run.coversOnly) log(`${saved} of ${(run.covers || []).length} missing cover(s) saved`);
   }
   let finished = false;
   function finish() {

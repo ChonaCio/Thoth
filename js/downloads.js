@@ -53,9 +53,10 @@
     var r = j.run;
     if (!r) return '';
     if (r.status === 'queued') return '<p class="muted small">' + icon('history') + ' ' + esc(t('dl.queued')) + '</p>';
-    if (r.phase === 'planning') return U().progressBar({ percent: null, etaMs: null, elapsedMs: r.startedAt ? Date.now() - Date.parse(r.startedAt) : 0 }, t('dl.planning'), '');
+    if (r.phase === 'planning') return U().progressBar({ percent: null, etaMs: null, elapsedMs: r.startedAt ? Date.now() - Date.parse(r.startedAt) : 0 }, t(r.coversOnly ? 'dl.coversLooking' : 'dl.planning'), '');
     var bar = { percent: r.total ? Math.min(100, Math.floor(r.done / r.total * 100)) : null, etaMs: r.etaMs, elapsedMs: r.startedAt ? Date.now() - Date.parse(r.startedAt) : 0 };
-    var html = U().progressBar(bar, t(r.full ? 'dl.runningFull' : 'dl.running'), t('dl.runProgress', { done: r.done, total: r.total, ok: r.ok, failed: r.failed, locked: r.locked }));
+    var html = r.coversOnly ? U().progressBar(bar, t('dl.coversRunning'), t('dl.coversProgress', { done: r.done, total: r.total, saved: r.covers || 0 })) :
+      U().progressBar(bar, t(r.full ? 'dl.runningFull' : 'dl.running'), t('dl.runProgress', { done: r.done, total: r.total, ok: r.ok, failed: r.failed, locked: r.locked }));
     if (r.current && r.current.length) html += '<ul class="dl-now small">' + r.current.map(function (c) { return '<li>' + icon('download') + '<span>' + esc(c) + '</span></li>'; }).join('') + '</ul>';
     return html;
   }
@@ -85,6 +86,7 @@
           b({ act: 'run-full', icon: 'sync', label: t('dl.fullPass'), title: t('dl.fullPassHelp'), off: busy, why: t('dl.why.running') }) +
           b({ act: 'stop', icon: 'stop', label: t('proc.stop'), title: t('dl.stopHelp'), off: !busy || (j.run && j.run.stopping), why: busy ? t('dl.stoppingNow') : t('dl.why.notRunning') }) +
           (busy && j.run.status === 'running' ? b({ act: 'cancel', cls: 'btn--outline btn--danger', icon: 'cancel', label: t('dl.cancelNow'), title: t('dl.cancelNowHelp'), off: j.run.cancelling, why: t('dl.cancellingNow') }) : '') +
+          b({ act: 'run-covers', icon: 'image', label: t('dl.saveCovers'), title: t('dl.saveCoversHelp'), off: busy, why: t('dl.why.running') }) +
           (c.failed ? b({ act: 'retry-job', icon: 'restart_alt', label: t('dl.retryFailed', { count: c.failed }), title: t('dl.retryFailedHelp'), off: busy, why: t('dl.why.running') }) : '') +
         '</div>' +
         '<div class="cat-src__group" role="group" aria-label="' + esc(t('dl.grpJob')) + '">' +
@@ -106,7 +108,7 @@
   /* ---------------- a job's settings ---------------- */
   function newDraft(workKey) {
     var libs = (A().state.libraries || []);
-    return { name: '', libraryId: libs.length ? libs[0].id : '', enabled: true, sourceOrder: null, listSources: [], autoAll: false, mode: 'priority', versions: ['base'], combined: 'any', saveCover: true, concurrency: 2, pageConcurrency: 0,
+    return { name: '', libraryId: libs.length ? libs[0].id : '', enabled: true, sourceOrder: null, listSources: [], autoAll: false, mode: 'priority', versions: ['base'], combined: 'any', saveCover: true, matchedMeta: false, concurrency: 2, pageConcurrency: 0,
       minChapter: null, maxChapter: null, maxPerRun: 0, workOrder: 'title', blacklist: null, schedule: { type: 'daily', hours: 24, time: '03:00', days: [1] }, works: [], _work: workKey || null };
   }
   function openEditor(route) {
@@ -145,6 +147,8 @@
       '<p class="muted small">' + esc(t('dl.versionsHelp')) + ' ' + esc(t('dl.combinedHelp', { base: t('edition.base') })) + ' ' + esc(t('dl.versionsSetHelp')) + '</p>' +
       // The work's cover into its folder (cover.jpg…): the library's folder cover
       '<label class="checkbox dl-cover"><input type="checkbox" id="dl-save-cover"' + (j.saveCover !== false ? ' checked' : '') + ' /><span><strong>' + esc(t('dl.saveCover')) + '</strong> <span class="muted small">' + esc(t('dl.saveCoverHelp')) + '</span></span></label>' +
+      // The matched library work's metadata (and cover) in the chapters instead of the site's
+      '<label class="checkbox dl-cover"><input type="checkbox" id="dl-matched-meta"' + (j.matchedMeta ? ' checked' : '') + ' /><span><strong>' + esc(t('dl.matchedMeta')) + '</strong> <span class="muted small">' + esc(t('dl.matchedMetaHelp')) + '</span></span></label>' +
       '<h2 class="card__title">' + esc(t('dl.fromSites')) + '</h2>' +
       '<div class="dl-checks">' + sources.map(function (s) { return chk('dl-list', s.id, j.listSources.indexOf(s.id) !== -1, esc(s.name) + ' <span class="muted small">(' + esc(t('cat.srcWorks', { count: s.works })) + ')</span>'); }).join('') + '</div>' +
       '<label class="checkbox dl-auto"><input type="checkbox" id="dl-auto"' + (j.autoAll ? ' checked' : '') + ' /><span><strong>' + esc(t('dl.autoAll')) + '</strong> <span class="muted small">' + esc(t('dl.autoAllHelp')) + '</span></span></label>' +
@@ -319,7 +323,7 @@
       listSources: vals('dl-list'), autoAll: $('#dl-auto').checked, workOrder: $('#dl-order').value,
       sourceOrder: $$('#dl-sources .dl-order__item').filter(function (li) { return $('input', li).checked; }).map(function (li) { return li.dataset.id; }),
       mode: (($$('input[name="dl-mode"]:checked')[0]) || {}).value || 'priority', concurrency: Number($('#dl-conc').value), pageConcurrency: Number($('#dl-page-conc').value) || 0,
-      versions: vals('dl-ver'), combined: ($('#dl-combined') || {}).value || 'any', saveCover: !$('#dl-save-cover') || $('#dl-save-cover').checked, minChapter: $('#dl-min').value, maxChapter: $('#dl-max').value, maxPerRun: Number($('#dl-per-run').value) || 0,
+      versions: vals('dl-ver'), combined: ($('#dl-combined') || {}).value || 'any', saveCover: !$('#dl-save-cover') || $('#dl-save-cover').checked, matchedMeta: Boolean($('#dl-matched-meta') && $('#dl-matched-meta').checked),minChapter: $('#dl-min').value, maxChapter: $('#dl-max').value, maxPerRun: Number($('#dl-per-run').value) || 0,
       blacklist: { genres: $('#dl-bl-genres').value, tags: $('#dl-bl-tags').value },
       schedule: { type: $('#dl-sched').value, hours: Number($('#dl-hours').value), time: $('#dl-time').value, days: vals('dl-day').map(Number) },
       works: ed.added.map(function (w) { return w.key; })
@@ -450,6 +454,7 @@
         return;
       }
       if (act === 'run' || act === 'run-full') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/run', { full: act === 'run-full' }).then(function () { A().toast(t('dl.started')); loadList(); }, fail);
+      if (act === 'run-covers') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/run', { covers: true }).then(function () { A().toast(t('dl.coversStarted')); loadList(); }, fail);
       if (act === 'stop') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/stop', {}).then(function () { A().toast(t('dl.stopping')); loadList(); }, fail);
       if (act === 'cancel') {
         if (!window.confirm(t('dl.cancelConfirm'))) return;

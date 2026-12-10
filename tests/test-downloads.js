@@ -334,6 +334,35 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   await call('POST', `/api/downloads/jobs/${tj.id}/run`, { full: true }); await until(async () => { const j = (await call('GET', `/api/downloads/jobs/${tj.id}`)).data.job; return !j.run && j.lastRunAt !== tdone.lastRunAt && j; }, 90000);
   ok(fs.readFileSync(path.join(colDir, 'cover.png')).equals(mine), 'a folder that has a cover keeps it');
 
+  // ---- Save missing covers: no chapter downloaded, a cover into every folder without one ----
+  fs.rmSync(path.join(colDir, 'cover.png'));
+  hits.length = 0;
+  const tPrev = (await call('GET', `/api/downloads/jobs/${tj.id}`)).data.job.lastRunAt;
+  await call('POST', `/api/downloads/jobs/${tj.id}/run`, { covers: true });
+  const tCov = await until(async () => { const j = (await call('GET', `/api/downloads/jobs/${tj.id}`)).data.job; return !j.run && j.lastRunAt !== tPrev && j; }, 90000);
+  ok(fs.existsSync(path.join(colDir, 'cover.png')) && fs.readFileSync(path.join(colDir, 'cover.png')).equals(COVER_PNG) && fs.readFileSync(path.join(regDir, 'cover.png')).equals(COVER_PNG),
+    `Save missing covers: the folder without one gets the site's cover, the other keeps its own (${tCov.lastStatus})`);
+  ok(/^1 of 1 missing cover/.test(tCov.lastStatus) && !hits.some(h => /\/w\//.test(h)), `…and no chapter is downloaded (${tCov.lastStatus}; ${hits.join(' ')})`);
+
+  // ---- the matched library work's metadata and cover (matchedMeta) ----
+  const twinReg = (await call('GET', '/api/series?limit=50')).data.items.find(s => s.title === 'Twin Star' && (s.edition || 'base') === 'base');
+  await call('PATCH', `/api/series/${twinReg.id}`, { summary: 'Two stars, one story.', authors: 'Lib Writer', genres: 'Drama', publisher: 'Lib Press', year: '2019' });
+  const MY_COVER = png(40, 60, [250, 120, 10], 9);
+  const up = await call('POST', `/api/series/${twinReg.id}/cover`, { upload: 'data:image/png;base64,' + MY_COVER.toString('base64') });
+  fs.rmSync(path.join(regDir, 'Chapter 2.cbz')); fs.rmSync(path.join(regDir, 'cover.png')); fs.rmSync(path.join(colDir, 'cover.png'));
+  await call('POST', `/api/libraries/${L}/scan`, {});
+  await until(async () => (await call('GET', `/api/series/${twinReg.id}`)).data.books.length === 1, 30000);
+  const mj = (await call('POST', '/api/downloads/jobs', { name: 'Twin meta', libraryId: L, sourceOrder: [A.id, B.id], works: [twinItem.key], versions: ['base', 'colored'], matchedMeta: true, schedule: { type: 'manual' } })).data.job;
+  ok(up.status === 200 && mj.matchedMeta === true && tj.matchedMeta === false, 'a job can use the matched library work’s metadata (off unless asked)');
+  await call('POST', `/api/downloads/jobs/${mj.id}/run`, {});
+  const mdone = await finished(mj.id);
+  const z = await listEntries(path.join(regDir, 'Chapter 2.cbz')).catch(() => null);
+  const mInfo = z ? (await readEntry(path.join(regDir, 'Chapter 2.cbz'), z.find(e => e.name === 'ComicInfo.xml'))).toString() : '';
+  ok(/<Summary>Two stars, one story\.<\/Summary>/.test(mInfo) && /<Writer>Lib Writer<\/Writer>/.test(mInfo) && /<Genre>Drama<\/Genre>/.test(mInfo) && /<Publisher>Lib Press<\/Publisher>/.test(mInfo) && /<Year>2019<\/Year>/.test(mInfo) && !/Ana Author/.test(mInfo),
+    `the chapter's ComicInfo has the library work's summary, authors, genres, publisher and year, not the site's (${mdone.lastStatus}; ${mInfo.replace(/\s+/g, ' ').slice(0, 400)})`);
+  ok(fs.readFileSync(path.join(regDir, 'cover.png')).equals(MY_COVER) && fs.readFileSync(path.join(colDir, 'cover.png')).equals(MY_COVER),
+    'the library work’s own cover saved into its folder and its Colored version’s, not the site’s');
+
   await call('POST', '/api/users', { username: 'bob', password: 'bobpass12' });
   const bob = (await call('POST', '/api/login', { username: 'bob', password: 'bobpass12' }, null)).cookie;
   ok((await call('GET', '/api/downloads/jobs', null, bob)).status === 403, 'only administrators see and run downloads');

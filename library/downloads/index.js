@@ -80,6 +80,10 @@ function cleanJob(b, prev = {}) {
   if ('pageConcurrency' in b || !('pageConcurrency' in prev)) j.pageConcurrency = Math.max(0, Math.min(8, Math.round(Number(b.pageConcurrency) || 0)));
   // The work's cover saved into each version's folder as cover.<ext> (the library's folder cover), when it has none
   if ('saveCover' in b || !('saveCover' in prev)) j.saveCover = b.saveCover !== false;
+  // The metadata of the library work the catalog work is matched with (its authors, genres, tags, summary, year,
+  // publisher — Edit or Identify's) written into the chapters instead of the site's, and its cover saved into the
+  // folders before the site's; what the library work hasn't got still comes from the site
+  if ('matchedMeta' in b || !('matchedMeta' in prev)) j.matchedMeta = Boolean(b.matchedMeta);
   if ('minChapter' in b) j.minChapter = num(b.minChapter);
   if ('maxChapter' in b) j.maxChapter = num(b.maxChapter);
   if ('maxPerRun' in b || !('maxPerRun' in prev)) j.maxPerRun = Math.max(0, Math.min(100000, Math.round(Number(b.maxPerRun) || 0)));
@@ -357,13 +361,22 @@ const statusOf = c => (c.state && c.state.status === 'done') || c.inLibrary ? 'd
 // only (a Set of chapter keys: Retry failed chapters): just those, whatever the run's limit
 // covers (an array, optional): filled with the covers to save — [{ folder, title, sources: [{ url, referer, sourceId }] }]
 // for each version whose folder exists or gets chapters now and has no cover image yet (job.saveCover)
-function plan(job, { full = false, only = null, covers = null } = {}) {
+// coversOnly (Save missing covers): no chapters; the cover of every version whose folder is in the library and has
+// no cover image yet, whatever the job's saveCover
+function plan(job, { full = false, only = null, covers = null, coversOnly = false } = {}) {
   const state = readState(job.id);
   const chapters = [];
   const now = Date.now();
   for (const w of jobWorks(job)) {
-    if (!w.item || w.blacklisted) continue;
+    if (!w.item || (w.blacklisted && !coversOnly)) continue;
     for (const v of versionsOf(job, w.item)) {
+      if (coversOnly) {
+        let target; try { target = targetOf(job, v.item, v.edition); } catch { continue; }
+        if (covers.some(x => x.folder === target.folder) || !fs.existsSync(target.folder) || hasCoverFile(target.folder)) continue;
+        const e = coverEntry(job, w, v, target);
+        if (e) covers.push(e);
+        continue;
+      }
       let vc;
       try { vc = versionChapters(job, w, v, state); } catch { continue; }
       if (covers && job.saveCover !== false && !only) {
@@ -371,12 +384,12 @@ function plan(job, { full = false, only = null, covers = null } = {}) {
         const wantCover = () => {
           if (covers.some(x => x.folder === vc.target.folder) || hasCoverFile(vc.target.folder)) return;
           if (!fs.existsSync(vc.target.folder) && chapters.length === before) return;
-          const sources = catalog.coverSources(v.item.coverKey || v.item.key).filter(s => job.sourceOrder.includes(s.sourceId) || !s.sourceId);
-          const all = sources.length ? sources : catalog.coverSources(v.item.coverKey || v.item.key);
-          if (all.length) covers.push({ folder: vc.target.folder, title: path.basename(vc.target.folder), sources: all.slice(0, 4) });
+          const e = coverEntry(job, w, v, vc.target);
+          if (e) covers.push(e);
         };
         vc.done = wantCover; // (after this version's chapters are listed)
       }
+      const mm = job.matchedMeta ? matchedInfo(matchedSeries(w, v, vc.target)) : null;
       for (const c of vc.chapters) {
         if (c.inLibrary || !c.links.length) continue;
         if (only && !only.has(c.key)) continue;
@@ -386,9 +399,17 @@ function plan(job, { full = false, only = null, covers = null } = {}) {
         if (st && st.status === 'failed' && !full && now - Date.parse(st.at || 0) < FAILED_RETRY_MS) continue;
         if (c.links.every(l => l.pr) && st && st.status === 'locked' && !full) continue; // (still premium everywhere: nothing to ask)
         const m = c.meta;
+        const meta = { series: path.basename(vc.target.folder), authors: (m.authors || []).slice(0, 8), genres: (m.genres || []).slice(0, 20), summary: String(m.summary || '').slice(0, 4000) };
+        if (mm) {
+          if (mm.authors.length) meta.authors = mm.authors.slice(0, 8);
+          if (mm.genres.length) meta.genres = mm.genres.slice(0, 20);
+          if (mm.summary) meta.summary = mm.summary.slice(0, 4000);
+          if (mm.tags.length) meta.tags = mm.tags.slice(0, 30);
+          if (mm.year) meta.year = mm.year;
+          if (mm.publisher) meta.publisher = mm.publisher;
+        }
         chapters.push({ key: c.key, workKey: w.key, workTitle: w.title, edition: v.edition, n: c.n != null ? numText(c.n) || c.n : null, t: chapterName(c), l: (c.links.find(l => l.l) || {}).l || null,
-          file: c.file, links: c.links.map(l => ({ sourceId: l.sourceId, u: l.u, pr: Boolean(l.pr) })),
-          meta: { series: path.basename(vc.target.folder), authors: (m.authors || []).slice(0, 8), genres: (m.genres || []).slice(0, 20), summary: String(m.summary || '').slice(0, 4000) } });
+          file: c.file, links: c.links.map(l => ({ sourceId: l.sourceId, u: l.u, pr: Boolean(l.pr) })), meta });
         if (job.maxPerRun && !only && chapters.length >= job.maxPerRun) { if (vc.done) vc.done(); return chapters; }
       }
       if (vc.done) vc.done();
@@ -400,6 +421,40 @@ function plan(job, { full = false, only = null, covers = null } = {}) {
 const COVER_FILE = /^cover\.(jpe?g|png|webp|gif|avif|bmp)$/i;
 function hasCoverFile(folder) {
   try { return fs.readdirSync(folder).some(n => COVER_FILE.test(n)); } catch { return false; }
+}
+// The library work a version's metadata and cover come from (job.matchedMeta): the one the catalog work is matched
+// with — this version's own folder's work, else the version's match, else the work's — as the library shows it (a
+// version other than the work's main one shows the main one's metadata and cover)
+function matchedSeries(w, v, target) {
+  const ids = [target && target.seriesId, v.item.inLibrary && v.item.inLibrary.seriesId, w.item && w.item.inLibrary && w.item.inLibrary.seriesId];
+  for (const id of ids) {
+    const s = id && db.series[id];
+    if (s) return db.series[store.workOwnerId(s)] || s;
+  }
+  return null;
+}
+const personName = a => (typeof a === 'string' ? a : a && a.name) || '';
+function matchedInfo(s) {
+  if (!s) return null;
+  const m = store.seriesMeta(s);
+  return { authors: [...new Set((m.authors || []).map(personName).filter(Boolean))], genres: (m.genres || []).slice(), tags: (m.tags || []).slice(),
+    summary: String(m.summary || ''), year: m.year || null, publisher: m.publisher || '' };
+}
+// A version's cover to save into its folder: { folder, title, file? (the matched library work's cover image, with
+// job.matchedMeta), sources: [the catalog's cover on the job's sites first] } or null (none anywhere)
+function coverEntry(job, w, v, target) {
+  const e = { folder: target.folder, title: path.basename(target.folder), sources: [] };
+  if (job.matchedMeta) {
+    const s = matchedSeries(w, v, target);
+    // (its own cover: chosen in Edit, a folder source's, Identify's; else its folder's cover.jpg, from another folder)
+    let mc = s && store.metadataCover(s);
+    if (!mc && s) { const fc = store.folderCover(s, { any: true }); if (fc && path.dirname(fc.file) !== path.resolve(target.folder)) mc = fc; }
+    if (mc && fs.existsSync(mc.file)) e.file = mc.file;
+  }
+  const key = v.item.coverKey || v.item.key;
+  const mine = catalog.coverSources(key).filter(s => job.sourceOrder.includes(s.sourceId) || !s.sourceId);
+  e.sources = (mine.length ? mine : catalog.coverSources(key)).slice(0, 4);
+  return e.file || e.sources.length ? e : null;
 }
 
 /* ---------------- runs: detached processes ---------------- */
@@ -419,12 +474,18 @@ function liveRun(id) {
   return null;
 }
 // only: just these chapter keys (Retry failed chapters); a run of everything already waiting takes them anyway
-function run(id, { full = false, reason = 'manual', only = null } = {}) {
+// coversOnly (Save missing covers): no chapter downloaded, only the covers of the job's works' folders that have none
+function run(id, { full = false, reason = 'manual', only = null, coversOnly = false } = {}) {
   const j = mustJob(id);
   if (liveRun(id)) return { status: 'running' };
   const q = queue.find(x => x.jobId === id);
-  if (q) { q.full = q.full || full; q.only = q.only && only ? [...new Set(q.only.concat(only))] : null; return { status: 'queued' }; }
-  queue.push({ jobId: j.id, full: Boolean(full), reason, only: only && !full ? only.slice() : null });
+  if (q) {
+    // (a download asked for while covers wait: the download, which saves covers too)
+    if (q.coversOnly && !coversOnly) Object.assign(q, { coversOnly: false, full: Boolean(full), only: only && !full ? only.slice() : null });
+    else if (!coversOnly) { q.full = q.full || full; q.only = q.only && only ? [...new Set(q.only.concat(only))] : null; }
+    return { status: 'queued' };
+  }
+  queue.push(coversOnly ? { jobId: j.id, full: false, reason, only: null, coversOnly: true } : { jobId: j.id, full: Boolean(full), reason, only: only && !full ? only.slice() : null });
   pump();
   return { status: liveRun(id) ? 'running' : 'queued' };
 }
@@ -439,7 +500,7 @@ function stop(id, { force = false } = {}) {
   fs.writeFileSync(path.join(jobDir(id), 'stop'), new Date().toISOString());
   return true;
 }
-const runTitle = (j, full, only) => `${full ? 'Full download pass' : only ? `Retry of ${only.length} failed chapter(s)` : 'Download'}: "${j.name}"`;
+const runTitle = (j, full, only, coversOnly) => `${coversOnly ? 'Saving missing covers' : full ? 'Full download pass' : only ? `Retry of ${only.length} failed chapter(s)` : 'Download'}: "${j.name}"`;
 function startRun(q) {
   const j = db.downloadJobs[q.jobId];
   if (!j) return;
@@ -453,37 +514,37 @@ function startRun(q) {
   const runId = 'd' + Date.now().toString(36);
   const startedAt = new Date();
   const logFile = tasks.logPathFor('download', runId, startedAt);
-  try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.writeFileSync(logFile, `# ${runTitle(j, q.full, q.only)}\n`); } catch { /* best effort */ }
+  try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.writeFileSync(logFile, `# ${runTitle(j, q.full, q.only, q.coversOnly)}\n`); } catch { /* best effort */ }
   const sources = {};
   for (const sid of j.sourceOrder) {
     const s = db.catalogSources[sid];
     if (s) sources[sid] = { id: sid, name: s.name, type: s.type, baseUrl: s.baseUrl, gapMs: s.gapMs, concurrency: s.concurrency, access: s.access || null, selectors: s.selectors ? { pageImages: s.selectors.pageImages || null } : null };
   }
   fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ runId, jobId: j.id, jobName: j.name, full: q.full, reason: q.reason, logFile, allowLocal: ALLOW_LOCAL,
-    mode: j.mode, concurrency: j.concurrency, pageConcurrency: j.pageConcurrency || 0, sources, plan: true, only: q.only || null, job: j }));
+    mode: j.mode, concurrency: j.concurrency, pageConcurrency: j.pageConcurrency || 0, sources, plan: true, only: q.only || null, coversOnly: Boolean(q.coversOnly), job: j }));
   fs.rmSync(path.join(dir, 'stop'), { force: true });
   fs.rmSync(path.join(dir, 'cancel'), { force: true });
-  fs.writeFileSync(path.join(dir, 'progress.json'), JSON.stringify({ runId, jobId: j.id, status: 'starting', full: q.full, startedAt: startedAt.toISOString(), total: 0, done: 0, phase: 'planning' }));
+  fs.writeFileSync(path.join(dir, 'progress.json'), JSON.stringify({ runId, jobId: j.id, status: 'starting', full: q.full, coversOnly: Boolean(q.coversOnly), startedAt: startedAt.toISOString(), total: 0, done: 0, phase: 'planning' }));
   const out = fs.openSync(path.join(dir, 'run.log'), 'a');
   const child = spawn(process.execPath, [path.join(__dirname, 'runner.js'), dir], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: Object.assign({}, process.env, { THOTH_DB_READONLY: '1' }) });
   fs.closeSync(out);
   child.unref();
-  runTask(j.id, runId, q.full, logFile, startedAt, q.only);
-  console.log(`[downloads] "${j.name}": run started as its own process (pid ${child.pid}): it works out what to download, then downloads it`);
+  runTask(j.id, runId, q.full, logFile, startedAt, q.only, q.coversOnly);
+  console.log(`[downloads] "${j.name}": run started as its own process (pid ${child.pid}): it works out what to ${q.coversOnly ? 'save' : 'download'}, then ${q.coversOnly ? 'saves' : 'downloads'} it`);
 }
 // In the run's process (runner.js): the chapters to download for this job (its settings as sent), from the library
 // and the catalog as they are on disk
-function planFor(job, { full = false, only = null } = {}) {
+function planFor(job, { full = false, only = null, coversOnly = false } = {}) {
   if (!job || !Array.isArray(job.works)) throw new Error('No job settings');
   db.downloadJobs[job.id] = job; // (as the server sent it: the process doesn't save anything)
   const covers = [];
-  const chapters = plan(job, { full, only: Array.isArray(only) ? new Set(only) : null, covers });
+  const chapters = plan(job, { full, only: Array.isArray(only) ? new Set(only) : null, covers, coversOnly: Boolean(coversOnly) });
   return { chapters, covers };
 }
-function runTask(jobId, runId, full, logFile, startedAt, only) {
+function runTask(jobId, runId, full, logFile, startedAt, only, coversOnly) {
   if (tasks.find(runId)) return;
   const j = db.downloadJobs[jobId] || { name: jobId };
-  tasks.start({ kind: 'download', id: runId, title: runTitle(j, full, only), logFile, startedAt, cancel: () => stop(jobId),
+  tasks.start({ kind: 'download', id: runId, title: runTitle(j, full, only, coversOnly), logFile, startedAt, cancel: () => stop(jobId),
     progress: () => {
       const p = readProgress(jobId) || {};
       const started = Date.parse(p.startedAt || 0) || Date.now();
@@ -498,7 +559,7 @@ function pump() {
     const p = liveRun(id);
     if (p && p.runId && !tasks.find(p.runId)) {
       let r = null; try { r = JSON.parse(fs.readFileSync(path.join(jobDir(id), 'run.json'), 'utf8')); } catch { /* none */ }
-      if (r && r.runId === p.runId) runTask(id, p.runId, r.full, r.logFile, p.startedAt);
+      if (r && r.runId === p.runId) runTask(id, p.runId, r.full, r.logFile, p.startedAt, r.only, r.coversOnly);
     }
   }
   let running = Object.keys(db.downloadJobs).filter(id => liveRun(id)).length;
@@ -515,7 +576,8 @@ function pump() {
     const first = !recent.has(id) && !pumpTimer;
     recent.set(id, p.runId);
     if (first && j.lastRunId === p.runId) continue; // (noticed before a restart)
-    const summary = p.error || (p.status === 'done' && !p.total ? 'nothing new to download' : `${p.ok || 0} downloaded, ${p.failed || 0} failed, ${p.locked || 0} locked` +
+    const summary = p.error || (p.coversOnly ? (p.total ? `${p.covers || 0} of ${p.total} missing cover(s) saved` : 'no cover missing') + (p.status === 'stopped' ? ' (stopped)' : '') :
+      p.status === 'done' && !p.total ? 'nothing new to download' : `${p.ok || 0} downloaded, ${p.failed || 0} failed, ${p.locked || 0} locked` +
       (p.status === 'stopped' ? (p.cancelled ? `, cancelled: ${p.discarded || 0} chapter(s) being downloaded dropped, ${Math.max(0, (p.total || 0) - (p.done || 0) - (p.discarded || 0))} not started` : `, ${(p.total || 0) - (p.done || 0)} not started (stopped)`) : ''));
     tasks.endById(p.runId, p.status === 'done' ? 'done' : p.status === 'stopped' ? 'stopped' : 'failed', summary);
     let full = false; try { full = JSON.parse(fs.readFileSync(path.join(jobDir(id), 'run.json'), 'utf8')).full; } catch { /* gone */ }
@@ -559,7 +621,7 @@ function runView(id) {
   const p = liveRun(id);
   if (!p) return null;
   const started = Date.parse(p.startedAt || 0) || Date.now();
-  return { status: 'running', phase: p.phase || 'downloading', pid: p.pid || null, full: Boolean(p.full), startedAt: p.startedAt, total: p.total || 0, done: p.done || 0, ok: p.ok || 0, failed: p.failed || 0, locked: p.locked || 0,
+  return { status: 'running', phase: p.phase || 'downloading', pid: p.pid || null, full: Boolean(p.full), coversOnly: Boolean(p.coversOnly), covers: p.covers || 0, startedAt: p.startedAt, total: p.total || 0, done: p.done || 0, ok: p.ok || 0, failed: p.failed || 0, locked: p.locked || 0,
     stopping: fs.existsSync(path.join(jobDir(id), 'stop')), cancelling: fs.existsSync(path.join(jobDir(id), 'cancel')),
     bytes: p.bytes || 0, current: p.current || [], etaMs: p.done >= 2 && p.total ? Math.round((Date.now() - started) / p.done * (p.total - p.done)) : null };
 }
@@ -568,7 +630,7 @@ function view(j, { details = false } = {}) {
   const works = jobWorks(j);
   const v = {
     id: j.id, name: j.name, enabled: j.enabled, libraryId: j.libraryId, libraryName: (db.libraries[j.libraryId] || {}).name || null,
-    sourceOrder: j.sourceOrder, listSources: j.listSources, autoAll: j.autoAll, mode: j.mode, versions: j.versions, combined: j.combined || 'any', saveCover: j.saveCover !== false, concurrency: j.concurrency, pageConcurrency: j.pageConcurrency || 0,
+    sourceOrder: j.sourceOrder, listSources: j.listSources, autoAll: j.autoAll, mode: j.mode, versions: j.versions, combined: j.combined || 'any', saveCover: j.saveCover !== false, matchedMeta: Boolean(j.matchedMeta), concurrency: j.concurrency, pageConcurrency: j.pageConcurrency || 0,
     minChapter: j.minChapter != null ? j.minChapter : null, maxChapter: j.maxChapter != null ? j.maxChapter : null, maxPerRun: j.maxPerRun || 0, workOrder: j.workOrder,
     blacklist: j.blacklist || null, schedule: j.schedule, nextRunAt: j.enabled ? j.nextRunAt || null : null, lastRunAt: j.lastRunAt || null, lastStatus: j.lastStatus || null,
     fullPassAt: j.fullPassAt || null, excluded: (j.excluded || []).length, worksCount: works.length, someWorks: works.slice(0, 4).map(w => w.title),

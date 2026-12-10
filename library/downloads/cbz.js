@@ -51,7 +51,8 @@ function comicInfo(m) {
   const f = (tag, v) => (v != null && v !== '' ? `  <${tag}>${xmlText(v)}</${tag}>\n` : '');
   return '<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n' +
     f('Title', m.title) + f('Series', m.series) + f('Number', m.number) + f('Volume', m.volume) + f('Summary', m.summary) +
-    f('Writer', (m.authors || []).join(', ')) + f('Genre', (m.genres || []).join(', ')) + f('Web', m.web) + f('LanguageISO', m.language) +
+    f('Year', m.year) + f('Writer', (m.authors || []).join(', ')) + f('Publisher', m.publisher) + f('Genre', (m.genres || []).join(', ')) + f('Tags', (m.tags || []).join(', ')) +
+    f('Web', m.web) + f('LanguageISO', m.language) +
     f('PageCount', m.pages) + f('Notes', m.notes) + '</ComicInfo>\n';
 }
 

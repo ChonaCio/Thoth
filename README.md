@@ -995,6 +995,13 @@ a work's page in the catalog (its **Download** box: add it to a job, or start a 
   version, into that version's own folder (`Title (Colored)`), not the Regular one's.
 - **Covers:** each work's cover is saved into its folder as `cover.jpg`/`.png`/`.webp` (the library uses it as the
   work's cover when there's no metadata cover); a folder that already has one keeps it. It can be turned off per job.
+  Covers are saved for the folders that get chapters in a run; **Save missing covers** on the job's card downloads
+  no chapters and saves a cover into every folder of the job's works that has none.
+- **Matched work's metadata** (off by default): when the catalog work is matched with a work of the library, its
+  metadata (authors, genres, tags, summary, year and publisher, as set by Edit or Identify) goes into the chapters'
+  `ComicInfo.xml` instead of the site's, and its cover (chosen in Edit, a folder source's or Identify's, else its
+  folder's `cover.jpg`) is saved into the folders before the site's. A version without its own library work yet
+  (`Title (Colored)`) takes the work's. Whatever the library work hasn't got still comes from the site.
 - **Chapters:** a chapter range, at most N chapters per run, and a blacklist of genres and tags.
 - **Schedule:** by hand, every few hours, every day, or on some days, at a time (server time).
 - **Where files go:** into the work's folder when the library already has the work (chapters it has are never

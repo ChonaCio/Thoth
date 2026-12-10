@@ -876,7 +876,8 @@ async function handle(ctx) {
       if (method === 'DELETE') { downloads.removeJob(m[1]); return send(200, { ok: true }); }
     }
     if ((m = /^\/api\/downloads\/jobs\/([\w-]+)\/(run|stop|retry|works|restore-excluded)$/.exec(p)) && method === 'POST') {
-      if (m[2] === 'run') return send(202, downloads.run(m[1], { full: Boolean(b.full) }));
+      // { full?: a full pass } | { covers: true — Save missing covers: no chapters, the covers of the folders without one }
+      if (m[2] === 'run') return send(202, downloads.run(m[1], b.covers ? { coversOnly: true } : { full: Boolean(b.full) }));
       // { force?: cancel now — chapters still downloading are dropped, not saved }
       if (m[2] === 'stop') return send(200, { stopped: downloads.stop(m[1], { force: Boolean(b.force) }) });
       // { key?: a work, chapter?: one chapter, locked?: also locked ones, run?: start a run of just them now }
