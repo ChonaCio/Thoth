@@ -308,6 +308,35 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
     fs.renameSync(path.join(folder, 'Moon Walk c002.cbz'), path.join(folder, 'Chapter 2.cbz')); // (as before for what follows)
   }
 
+  // ---- a duplicate work merged into another (File management → Merge): the jobs still know what the library has ----
+  {
+    const skyKey = (await call('GET', '/api/catalog?q=sky%20ship')).data.items[0].key;
+    const sky = path.join(MEDIA, 'Sky Ship'), copyDir = path.join(MEDIA, 'Sky Copy'), airDir = path.join(MEDIA, 'Airship');
+    fs.mkdirSync(copyDir); fs.mkdirSync(airDir);
+    for (const f of fs.readdirSync(sky)) fs.renameSync(path.join(sky, f), path.join(copyDir, f)); // (the downloads' folder, under another name)
+    fs.rmdirSync(sky);
+    fs.copyFileSync(path.join(copyDir, 'Chapter 1.cbz'), path.join(airDir, 'Chapter 1.cbz'));     // (the work it duplicates: chapter 1 only)
+    await call('POST', `/api/libraries/${L}/scan`, {});
+    const copyW = await until(async () => (await call('GET', '/api/files/works?q=sky%20copy')).data.works.find(w => w.books === 2), 30000);
+    const airW = await until(async () => (await call('GET', '/api/files/works?q=airship')).data.works.find(w => w.books === 1), 30000);
+    await call('POST', '/api/catalog/matches', { key: skyKey, series: copyW.id }); // (matched by hand with the duplicate)
+    const mj = (await call('POST', '/api/downloads/jobs', { name: 'Merged', libraryId: L, sourceOrder: [A.id], works: [skyKey], schedule: { type: 'manual' } })).data.job;
+    const view = async () => (await call('GET', `/api/downloads/jobs/${mj.id}/work?key=${encodeURIComponent(skyKey)}`)).data.work.versions[0].chapters;
+    ok((await view()).every(c => c.status === 'done'), 'before: the job finds both chapters in the duplicate work');
+    const mg = (await call('POST', '/api/files/merge?wait=1', { target: airW.id, sources: [copyW.id], deleteSources: true })).data;
+    ok(mg.status === 'done' && mg.moved === 1 && mg.skipped === 1 && !fs.existsSync(copyDir) && fs.readdirSync(airDir).filter(f => /\.cbz$/.test(f)).length === 2, 'merged: the duplicate’s missing chapter moved, its folder deleted');
+    const it = (await call('GET', '/api/catalog?q=sky%20ship')).data.items[0];
+    ok(it.inLibrary && it.inLibrary.seriesId === airW.id, `the catalog work is matched with the kept work now (${JSON.stringify(it.inLibrary)})`);
+    const after = await view();
+    const rc = (await call('POST', `/api/downloads/jobs/${mj.id}/recheck`, {})).data;
+    ok(after.every(c => c.status === 'done') && rc.missing === 0 && !rc.works.length, `after the merge the job still has every chapter (${after.map(c => c.n + ':' + c.status).join(', ')}); Check chapters finds nothing missing`);
+    hits.length = 0;
+    await call('POST', `/api/downloads/jobs/${mj.id}/run`, {});
+    const md = await finished(mj.id);
+    ok(/nothing new/.test(md.lastStatus) && !fs.existsSync(sky) && !fs.existsSync(copyDir), `…and its run downloads nothing again, into no other folder (${md.lastStatus})`);
+    await call('DELETE', `/api/downloads/jobs/${mj.id}`);
+  }
+
   // ---- editing, removing ----
   const ed = (await call('PATCH', `/api/downloads/jobs/${job.id}`, { name: 'Moon (edited)', versions: ['base', 'colored'], minChapter: 2 })).data.job;
   ok(ed.name === 'Moon (edited)' && ed.versions.join() === 'base,colored' && ed.minChapter === 2 && ed.worksCount === 1, 'a job edited (name, versions, chapter range)');

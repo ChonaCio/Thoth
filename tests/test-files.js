@@ -219,6 +219,31 @@ const scanned = async id => until(async () => { const l = (await call('GET', '/a
   ok(cv.work && cv.work.id === regular.id && cv.work.summary === 'Shared summary' && cv.series.edition === 'colored' && cv.books.length === 1 && cv.editions.length === 2,
     'a version shows the work’s shared title and metadata (the Regular version’s), with its own chapters');
 
+  // Merging works with versions: each version's chapters go to the kept work's folder of the same version
+  book(path.join(A, 'Kingdom', 'Chapter 1.cbz')); book(path.join(A, 'Kingdom', 'Chapter 2.cbz')); book(path.join(A, 'Kingdom (Raw)', 'Chapter 1.cbz'));
+  book(path.join(B, 'Realm', 'Chapter 1.cbz')); book(path.join(B, 'Realm', 'Chapter 2.cbz')); book(path.join(B, 'Realm', 'Chapter 3.cbz'));
+  book(path.join(B, 'Realm (Colored)', 'Chapter 1.cbz')); book(path.join(B, 'Realm (Colored)', 'Chapter 2.cbz'));
+  fs.writeFileSync(path.join(B, 'Realm (Colored)', 'cover.png'), png(20, 30, [10, 200, 10], 77));
+  book(path.join(B, 'Realm (Raw)', 'Chapter 2.cbz'));
+  await call('POST', `/api/libraries/${LA}/scan`, {}); await call('POST', `/api/libraries/${LB}/scan`, {});
+  const kw = await until(async () => { const w = (await call('GET', '/api/files/works?q=kingdom')).data.works; return w.length === 2 && w; });
+  const rw = await until(async () => { const w = (await call('GET', '/api/files/works?q=realm')).data.works; return w.length === 3 && w; });
+  const kingdom = kw.find(w => w.path === 'Kingdom'), kingdomRaw = kw.find(w => w.path === 'Kingdom (Raw)'), realm = rw.find(w => w.path === 'Realm');
+  // (a version of the kept work picked with it is left as it is: never mixed into the Regular folder)
+  let vj = (await call('POST', '/api/files/merge?wait=1', { target: kingdom.id, sources: [kingdomRaw.id] })).data;
+  ok(vj.status === 'done' && vj.moved === 0 && vj.skipped === 0 && fs.existsSync(path.join(A, 'Kingdom (Raw)', 'Chapter 1.cbz')) && fs.readdirSync(path.join(A, 'Kingdom')).length === 2,
+    'a version of the kept work merged into it: left in its own folder (no chapter taken for a repeat of the Regular one’s)');
+  vj = (await call('POST', '/api/files/merge?wait=1', { target: kingdom.id, sources: [realm.id], deleteSources: true })).data;
+  const lsA = d => fs.existsSync(path.join(A, d)) ? fs.readdirSync(path.join(A, d)).sort().join('|') : '(none)';
+  ok(vj.status === 'done' && !vj.failed.length && lsA('Kingdom') === 'Chapter 1.cbz|Chapter 2.cbz|Chapter 3.cbz' && lsA('Kingdom (Raw)') === 'Chapter 1.cbz|Chapter 2.cbz' &&
+    lsA('Kingdom (Colored)') === 'Chapter 1.cbz|Chapter 2.cbz|cover.png',
+    `the whole work merged: Regular → Kingdom (${lsA('Kingdom')}), Raw → Kingdom (Raw) (${lsA('Kingdom (Raw)')}), Colored → a new Kingdom (Colored) folder with its cover (${lsA('Kingdom (Colored)')})`);
+  ok(vj.moved === 4 && vj.skipped === 2 && vj.versions.length === 2 && !fs.existsSync(path.join(B, 'Realm')) && !fs.existsSync(path.join(B, 'Realm (Colored)')) && !fs.existsSync(path.join(B, 'Realm (Raw)')),
+    `its versions’ chapters were kept, not taken for repeats; the other folders deleted (${vj.versions.map(v => v.from + ' → ' + v.to).join(', ')})`);
+  const kc = (await call('GET', '/api/files/works?q=kingdom')).data.works.find(w => w.path === 'Kingdom (Colored)');
+  const kcv = kc && (await call('GET', `/api/series/${kc.id}`)).data;
+  ok(kcv && kcv.series.edition === 'colored' && kcv.work && kcv.work.id === kingdom.id && kcv.books.length === 2 && kcv.editions.length === 3, 'the new Colored folder is a version of the kept work (Regular, Colored, Raw)');
+
   // ---- a work folder's own cover image (cover.png…) when the work has no metadata cover ----
   book(path.join(A, 'Covered', 'Chapter 1.cbz'));
   const coverBytes = png(20, 30, [200, 10, 10], 999);

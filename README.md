@@ -538,7 +538,12 @@ title by hand). A chapter it already
 has is a **repeat** and isn't moved: same file name, or the same chapter (`chapter-2.cbz` = `Chapter 2.cbz` =
 `Chapter 2 - Title.cbz`, also by the number in the book's own metadata). Tick *Delete the other folders when done*
 to delete the other works' folders after the merge, with the repeats and anything else left in them (never the
-library folder, nor a folder that holds the kept work). It **suggests** merges when the
+library folder, nor a folder that holds the kept work). **Versions stay apart:** each version's chapters go to
+the kept work's folder of the same version (Regular into Regular, Colored into Colored…), so they're never taken
+for repeats of another version's. A work picked as a whole brings its other versions along; a version the kept
+work hasn't got gets its own folder next to it (`Title (Colored)`, with the merged folder's `cover.*`). A version
+of the kept work itself picked into the merge is left as it is. The merged works' catalog matches (by link or by
+hand) and the download jobs' records follow the chapters, so downloads still know what the library has. It **suggests** merges when the
 metadata says two works are the same: matched to the same entry of a metadata site, sharing a link, or sharing
 a title (main or alternative). Different versions (Colored, Raw…) are never suggested: they're already shown
 as versions of one work. *Not the same* hides a suggestion for good. *Merge works by hand* finds any works by

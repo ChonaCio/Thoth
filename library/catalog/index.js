@@ -826,6 +826,19 @@ function libraryMatch(w) {
   for (const t of k.titles) { const id = okId(idx.byTitle.get(t)); if (id) return { seriesId: id, by: 'title' }; }
   return null;
 }
+// The sites' entries matched with these library works by a link or by hand (not by title): seriesId → [entry key].
+// Merging works by hand (File management → Merge) hands them to the kept work, so its matches and downloads carry on.
+function entriesMatchedTo(ids) {
+  const want = new Set(ids), out = new Map();
+  if (!want.size) return out;
+  for (const w of allWorks()) {
+    const m = libraryMatch(w);
+    if (!m || m.by === 'title' || !want.has(m.seriesId)) continue;
+    if (!out.has(m.seriesId)) out.set(m.seriesId, []);
+    out.get(m.seriesId).push(w.key);
+  }
+  return out;
+}
 // "Not this work": the catalog work (key: any of its keys) is no longer matched with the library work seriesId —
 // every site's entry of it that was. undo: matched again. → { unmatched: the entries' keys }
 function unmatchLibrary(key, seriesId, { undo = false } = {}) {
@@ -1990,4 +2003,4 @@ require('../../config').onChange(changed => {
 });
 
 module.exports = { corrections, undoApart, undoDismiss, templates, findTemplate, siteTemplates, saveSiteTemplate, removeSiteTemplate, exportSiteTemplate, clearCatalog, exportList, exportChapters, titleCleanup, setTitleCleanup, setEdition,siteFiles, readSiteFile, previewPage, listSources, createSource, updateSource, removeSource, crawl, stopCrawl, testSource, detectSource, sourceIcon, startSchedule, checkSchedule,
-  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, coverSources, info, types, jobs, libraryMatch, libraryMatches, setLibraryMatch, clearLibraryMatch, worksForSeries, metadataOf, metadataSearch, unmatchLibrary, unmatchedOf, pumpCrawls, changed };
+  list, facets, detail, dataVersion, warmCovers, stopWarmCovers, items: catalogItems, itemByKey, listedItem,searchDocs, mergeSuggestions, merge, mergePlan, unmerge, splitOff, autoMerge, mergedGroups, dismiss, compareSuggestions, compareStatus, cover, coverSources, info, types, jobs, libraryMatch, entriesMatchedTo, libraryMatches, setLibraryMatch, clearLibraryMatch, worksForSeries, metadataOf, metadataSearch, unmatchLibrary, unmatchedOf, pumpCrawls, changed };

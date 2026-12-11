@@ -60,6 +60,7 @@ function sequenceGuesses(books) {
 }
 
 const sep = rel => rel.split(/[\\/]/);
+const COVER_FILE = /^cover\.(jpe?g|png|webp|gif|avif|bmp)$/i; // (a work folder's own cover image)
 function relWithName(relPath, name) {
   const parts = sep(relPath);
   parts[parts.length - 1] = name;
@@ -173,7 +174,7 @@ const state = { worker: null, last: null };
 
 const jobView = j => ({
   id: j.id, kind: j.kind, status: j.status, createdAt: j.createdAt, startedAt: j.startedAt || null, finishedAt: j.finishedAt || null,
-  by: j.by || null, total: j.total, done: j.done, renamed: j.renamed, deleted: j.deleted, moved: j.moved, skipped: j.skipped || 0, repeats: j.repeats || [], foldersDeleted: j.foldersDeleted || [], json: j.json, failedCount: j.failed.length, foldersKept: j.foldersKept || [], combined: j.combined || null,
+  by: j.by || null, total: j.total, done: j.done, renamed: j.renamed, deleted: j.deleted, moved: j.moved, skipped: j.skipped || 0, repeats: j.repeats || [], foldersDeleted: j.foldersDeleted || [], json: j.json, failedCount: j.failed.length, foldersKept: j.foldersKept || [], combined: j.combined || null, versions: j.versions || [],
   failed: j.failed.slice(0, 50), error: j.error || null, libraries: j.libraries ? [...j.libraries] : [], process: j.process || null,
   phase: j.status === 'queued' ? 'waiting' : j.status === 'running' ? j.phase || 'checking' : null, phaseDetail: j.status === 'running' ? j.phaseDetail || null : null,
   file: j.status === 'running' && j.file ? path.basename(j.file) : null, quietSec: j.status === 'running' && j.progressAt ? Math.floor((Date.now() - j.progressAt) / 1000) : 0,
@@ -468,16 +469,57 @@ async function runMergeJob(job) {
   const tRoot = path.resolve(tLib.root);
   const tDir = path.resolve(tRoot, t.relPath);
   if (!tDir.startsWith(tRoot + path.sep)) throw new Error('outside the library folder');
-  const srcs = (sources || []).map(id => db.series[id]).filter(s => s && s.id !== t.id);
-  // The kept work gets the other works' titles it doesn't have (their main title and alternative titles) as
-  // alternative titles: saved apart (s.mergedTitles), so they stay when its metadata is refreshed
+  let srcs = (sources || []).map(id => db.series[id]).filter(s => s && s.id !== t.id);
+  // Each version keeps its own folder: a work's chapters go to the kept work's series of the same version (Regular
+  // into Regular, Colored into Colored…), never mixed into another version's folder (where its chapters would pass
+  // for repeats of the other version's and be left out, or deleted with the work). A work picked as a whole (its
+  // main version) brings its other versions along; a version the kept work hasn't got gets its own folder next to
+  // the kept work's ("Title (Colored)", the downloads' naming). A version of the kept work itself is left as it is.
+  const owner = store.workOwnerId(t);
+  const edOf = x => store.seriesMeta(x).edition || 'base';
+  for (const s of srcs.slice()) {
+    if (store.workOwnerId(s) !== s.id) continue; // (a version picked alone: just that one)
+    for (const x of Object.values(db.series)) if (x !== s && x !== t && !x.hidden && store.workOwnerId(x) === s.id && !srcs.includes(x)) srcs.push(x);
+  }
+  const tEd = edOf(t);
+  const siblings = Object.values(db.series).filter(x => x !== t && !x.hidden && !x.oneshot && x.relPath != null && store.workOwnerId(x) === owner);
+  const baseName = s => require('./titles').parseTitle(path.basename(String(s.relPath || s.name || '')), { bare: false, noise: false }).title || path.basename(String(s.relPath || s.name || ''));
+  const created = new Map(); // a version folder made now: series id → its (new) series
+  const destOf = new Map(); // source id → the series its chapters go to
+  for (const s of srcs) {
+    const ed = edOf(s);
+    let d = ed === tEd ? t : siblings.find(x => edOf(x) === ed) || null;
+    if (!d) {
+      const rel = path.join(path.dirname(t.relPath), workFolderName(baseName(t), folderEdition(s)));
+      const id = store.stableId(tLib.id, 'series', rel);
+      d = db.series[id] || created.get(id) || null;
+      if (!d) {
+        const now = new Date().toISOString();
+        d = { id, libraryId: tLib.id, relPath: rel, name: path.basename(rel), oneshot: false, meta: {}, overrides: {}, created: now, updated: now };
+        if (s.overrides && s.overrides.edition) d.overrides.edition = s.overrides.edition;
+        created.set(id, d);
+      }
+    }
+    if (d === s) continue;
+    destOf.set(s.id, d);
+  }
+  const leftAlone = srcs.filter(s => !destOf.has(s.id));
+  if (leftAlone.length && job.task) job.task.log('left as they are (versions of the kept work):', leftAlone.map(s => s.relPath).join(' | '));
+  srcs = srcs.filter(s => destOf.has(s.id));
+  job.versions = srcs.filter(s => destOf.get(s.id) !== t).map(s => ({ from: sep(s.relPath || s.name).join('/'), to: sep(destOf.get(s.id).relPath).join('/') }));
+  // The sites' entries matched with the works merged away (by a link, or by hand): matched with where their chapters
+  // go from now on, so the catalog and the download jobs still know the work is in the library
+  let carried = new Map();
+  try { carried = require('./catalog').entriesMatchedTo(srcs.map(s => s.id)); } catch (e) { console.error('[library] catalog matches before merging:', e.message); }
+  // The kept work gets the other works' titles it doesn't have (their main title, folder name and alternative
+  // titles) as alternative titles: saved apart (s.mergedTitles), so they stay when its metadata is refreshed
   {
     const tm = store.seriesMeta(t);
     const have = new Set([tm.title].concat(tm.altTitles).map(store.titleKey));
     const add = [];
     for (const s of srcs) {
       const sm = store.seriesMeta(s);
-      for (const title of [sm.title].concat(sm.altTitles, s.mergedTitles || [])) { const k = store.titleKey(title); if (k && !have.has(k)) { have.add(k); add.push(title); } }
+      for (const title of [sm.title, baseName(s)].concat(sm.altTitles, s.mergedTitles || [])) { const k = store.titleKey(title); if (k && !have.has(k)) { have.add(k); add.push(title); } }
     }
     if (add.length) { t.mergedTitles = (t.mergedTitles || []).concat(add); job.titlesAdded = add; if (job.task) job.task.log('alternative titles added:', add.join(' | ')); }
     // English first: when the kept work's title isn't English and a merged work's is, that becomes its title
@@ -490,10 +532,26 @@ async function runMergeJob(job) {
       if (job.task) job.task.log(`title: "${tm.title}" → "${best}" (English)`);
     }
   }
-  // What the kept work already has (and what earlier files of this merge bring): names and chapters
-  const names = new Set(store.booksOf(t.id).map(b => b.fileName.toLowerCase()));
-  const have = new Set(store.booksOf(t.id).flatMap(chapterKeys));
+  // What each series the chapters go to already has (and what earlier files of this merge bring): file names, and
+  // chapters (key → its file)
+  const dests = new Map();
+  const destState = d => {
+    if (dests.has(d.id)) return dests.get(d.id);
+    const lib = db.libraries[d.libraryId];
+    const root = lib && path.resolve(lib.root), dir = lib && path.resolve(root, d.relPath);
+    let x = null;
+    if (dir && dir.startsWith(root + path.sep)) {
+      const books = db.series[d.id] ? store.booksOf(d.id) : [];
+      x = { d, dir, names: new Set(books.map(b => b.fileName.toLowerCase())), have: new Map(), from: [] };
+      for (const b of books) { const a = absOf(b); for (const k of chapterKeys(b)) if (!x.have.has(k)) x.have.set(k, a); }
+      if (!db.series[d.id]) try { for (const n of fs.readdirSync(dir)) x.names.add(n.toLowerCase()); } catch { /* a new folder */ }
+    }
+    dests.set(d.id, x);
+    return x;
+  };
+  destState(t);
   job.skipped = 0; job.repeats = [];
+  const fileMoves = new Map(); // old path → new path (or, for a repeat, the file the kept work has): download records follow
   const plan = [];
   for (const s of srcs) for (const b of store.booksOf(s.id).slice()) plan.push({ s, b });
   job.total = plan.length;
@@ -504,28 +562,37 @@ async function runMergeJob(job) {
     for (const { s, b } of chunk) {
       const from = absOf(b);
       if (!from || db.books[b.id] !== b) { job.failed.push({ from: b.relPath, error: 'changed' }); continue; }
+      const x = destState(destOf.get(s.id));
+      if (!x) { job.failed.push({ from: b.relPath.split(/[\\/]/).join('/'), error: 'outside the library folder' }); continue; }
+      if (!x.from.includes(s)) x.from.push(s);
       const keys = chapterKeys(b);
-      if (keys.some(k => have.has(k))) {
-        // A repeat: the kept work has this chapter already
+      const hit = keys.find(k => x.have.has(k));
+      if (hit) {
+        // A repeat: that version of the kept work has this chapter already
         job.skipped++;
         if (job.repeats.length < 50) job.repeats.push(b.relPath.split(/[\\/]/).join('/'));
+        if (x.have.get(hit)) fileMoves.set(path.resolve(from), x.have.get(hit));
         continue;
       }
-      if (names.has(b.fileName.toLowerCase())) { job.failed.push({ from: b.relPath.split(/[\\/]/).join('/'), error: 'exists' }); continue; }
-      names.add(b.fileName.toLowerCase());
-      keys.forEach(k => have.add(k));
-      todo.push({ s, b, keys, newRel: path.join(t.relPath, b.fileName), op: { kind: 'move', from, to: path.join(tDir, b.fileName) } });
+      if (x.names.has(b.fileName.toLowerCase())) { job.failed.push({ from: b.relPath.split(/[\\/]/).join('/'), error: 'exists' }); continue; }
+      x.names.add(b.fileName.toLowerCase());
+      const to = path.join(x.dir, b.fileName);
+      keys.forEach(k => x.have.set(k, to));
+      todo.push({ s, b, x, keys, newRel: path.join(x.d.relPath, b.fileName), op: { kind: 'move', from, to } });
     }
     const base = job.done;
     const results = todo.length ? await runOps(todo.map(x => x.op), (n, file) => { job.done = base + Math.round(n / todo.length * chunk.length); job.file = file; job.progressAt = Date.now(); }) : [];
     const moved = new Map();
     todo.forEach((x, k) => {
       const r = results[k] || { ok: false, error: 'not done' };
-      if (!r.ok) { names.delete(x.b.fileName.toLowerCase()); job.failed.push({ from: x.b.relPath.split(/[\\/]/).join('/'), error: r.error }); return; }
+      if (!r.ok) { x.x.names.delete(x.b.fileName.toLowerCase()); x.keys.forEach(key => { if (x.x.have.get(key) === x.op.to) x.x.have.delete(key); }); job.failed.push({ from: x.b.relPath.split(/[\\/]/).join('/'), error: r.error }); return; }
       job.libraries.add(x.b.libraryId);
-      x.b.libraryId = t.libraryId;
+      const d = x.x.d;
+      if (!db.series[d.id]) { db.series[d.id] = d; if (job.task) job.task.log('version folder made:', d.relPath); }
+      x.b.libraryId = d.libraryId;
       moved.set(x.b.id, moveBook(x.b, x.newRel));
-      x.b.seriesId = t.id;
+      x.b.seriesId = d.id;
+      fileMoves.set(path.resolve(x.op.from), x.op.to);
       job.moved++;
     });
     if (moved.size) for (const rl of Object.values(db.readlists)) if (rl.bookIds.some(id => moved.has(id))) rl.bookIds = rl.bookIds.map(id => moved.get(id) || id);
@@ -534,13 +601,30 @@ async function runMergeJob(job) {
     await new Promise(r => setImmediate(r));
   }
   job.libraries.add(t.libraryId);
+  for (const x of dests.values()) if (x && db.series[x.d.id]) job.libraries.add(x.d.libraryId);
   store.reindex();
+  // A version folder without a cover image gets the one of a work merged into it (cover.jpg…: its fallback cover)
+  {
+    const coverIn = dir => { try { return fs.readdirSync(dir).find(n => COVER_FILE.test(n)) || null; } catch { return null; } };
+    const coverOps = [];
+    for (const x of dests.values()) {
+      if (!x || !db.series[x.d.id] || !x.from.length || coverIn(x.dir)) continue;
+      for (const s of x.from) {
+        const lib = db.libraries[s.libraryId];
+        if (!lib || s.oneshot || !s.relPath) continue;
+        const dir = path.resolve(lib.root, s.relPath), c = coverIn(dir);
+        if (c) { coverOps.push({ kind: 'move', from: path.join(dir, c), to: path.join(x.dir, c) }); break; }
+      }
+    }
+    if (coverOps.length) { const res = await runOps(coverOps); res.forEach((r, k) => { if (r && r.ok && job.task) job.task.log('cover moved:', coverOps[k].to); }); }
+  }
   // The other works: deleted with their folders when asked (repeats included), else removed when emptied
   const ops = [], after = [];
   job.foldersDeleted = [];
   for (const s of srcs) {
     const left = store.booksOf(s.id).slice();
-    const dir = deleteSources ? deletableFolder(s, tDir) : null;
+    const dx = dests.get(destOf.get(s.id).id);
+    const dir = deleteSources && (!dx || deletableFolder(s, dx.dir)) ? deletableFolder(s, tDir) : null;
     if (deleteSources && dir) { ops.push({ kind: 'rmtree', from: dir }); after.push({ s, left, all: true, rel: s.relPath }); continue; }
     if (deleteSources && s.oneshot && left.length) {
       // A one-shot: its file goes only if it was a repeat (anything else would have moved)
@@ -569,15 +653,32 @@ async function runMergeJob(job) {
       if (r.ok || r.error === 'missing') { gone.add(a.left[0].id); job.deleted++; } else { job.failed.push({ from: a.left[0].relPath, error: r.error }); continue; }
     } else if (a.rmdir && !r.ok) job.foldersKept.push(rel); // other (non-book) files are still in it
     if (a.left.some(b => !gone.has(b.id))) continue; // the work still has books
-    for (const c of Object.values(db.collections)) if (c.seriesIds.includes(a.s.id)) c.seriesIds = [...new Set(c.seriesIds.map(id => (id === a.s.id ? t.id : id)))];
+    const d = destOf.get(a.s.id);
+    const into = d && db.series[d.id] ? d.id : t.id;
+    for (const c of Object.values(db.collections)) if (c.seriesIds.includes(a.s.id)) c.seriesIds = [...new Set(c.seriesIds.map(id => (id === a.s.id ? into : id)))];
     if (job.metadata) job.metadata.forgetSeries(a.s);
     delete db.series[a.s.id];
   }
   removeBooks(gone);
+  // The catalog's matches of the works merged away (by a link, or by hand) go to where their chapters went; their
+  // "Not this work" marks too
+  let carriedN = 0;
+  for (const s of srcs) {
+    const d = destOf.get(s.id);
+    if (!d || !db.series[d.id]) continue;
+    const keys = carried.get(s.id) || [];
+    if (keys.length) { d.catalogMatched = [...new Set((d.catalogMatched || []).concat(keys))]; carriedN += keys.length; }
+    const no = (s.catalogUnmatched || []).filter(k => !(d.catalogMatched || []).includes(k));
+    if (no.length) d.catalogUnmatched = [...new Set((d.catalogUnmatched || []).concat(no))];
+    if (d.catalogUnmatched && d.catalogMatched) { d.catalogUnmatched = d.catalogUnmatched.filter(k => !d.catalogMatched.includes(k)); if (!d.catalogUnmatched.length) delete d.catalogUnmatched; }
+  }
+  if (carriedN && job.task) job.task.log(`${carriedN} catalog match(es) kept`);
   t.updated = new Date().toISOString();
   store.reindex();
   store.saveLibrary();
   store.saveProgress();
+  // Download jobs' records of the chapters they saved follow the files (a repeat left out: the kept work's file)
+  if (fileMoves.size) try { require('./downloads').renamedFiles(fileMoves); } catch (e) { console.error('[library] download records after merging:', e.message); }
 }
 
 /* ---------------- one-shots combined into one work ----------------

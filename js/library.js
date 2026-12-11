@@ -1497,6 +1497,7 @@
       (r.combined ? '<p class="small"><a href="#series/' + esc(r.combined.seriesId) + '">' + esc(t('comb.open')) + '</a></p>' : '') +
       (r.foldersDeleted && r.foldersDeleted.length ? '<p class="small">' + esc(t('files.foldersDeleted', { folders: r.foldersDeleted.join(', ') })) + '</p>' : '') +
       (r.repeats && r.repeats.length && !(r.foldersDeleted && r.foldersDeleted.length) ? '<p class="small">' + esc(t('files.repeatsLeft', { files: r.repeats.slice(0, 10).join(', ') + (r.skipped > 10 ? '…' : '') })) + '</p>' : '') +
+      (r.versions && r.versions.length ? '<p class="small">' + esc(t('files.versionsKept', { list: r.versions.slice(0, 10).map(function (v) { return v.from + ' → ' + v.to; }).join(', ') + (r.versions.length > 10 ? '…' : '') })) + '</p>' : '') +
       (r.foldersKept && r.foldersKept.length ? '<p class="small">' + esc(t('files.foldersKept', { folders: r.foldersKept.join(', ') })) + '</p>' : '') +
       (r.failedCount > failed.length ? '<p class="small">' + esc(t('ren.failedMore', { count: r.failedCount })) + '</p>' : '') +
       (failed.length ? '<ul class="msrc-examples">' + failed.slice(0, 20).map(function (f) { return '<li><code>' + esc(f.from) + '</code> — ' + esc(RENAME_ERRORS[f.error] ? t(RENAME_ERRORS[f.error]) : f.error) + '</li>'; }).join('') + '</ul>' : '') +
