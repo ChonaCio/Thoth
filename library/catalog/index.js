@@ -1212,9 +1212,14 @@ const loose = s => String(s || '').replace(/[^\p{L}\p{N}\n]+/gu, ' ').replace(/ 
 // Filters (all optional): q (words in titles/authors), source, lacks (a source that doesn't have it), inLibrary
 // (yes|no), genre, merged, type, status, sites ('1' | '2' | '3' = at least 3), updated ('day' | 'week' | 'month':
 // a chapter or change within), with/without (genres or tags it must have / must not have, comma separated),
-// author (part of an author's name), chapters ('yes': only works with chapters found, 'no': only works without)
+// author (part of an author's name), chapters ('yes': only works with chapters found, 'no': only works without),
+// only (these works: their keys, comma separated — a library work's page shows the several catalog works matched with it)
 function filtered(q, base = null) {
   let items = base || catalogItems();
+  if (q.only) {
+    const want = new Set(String(q.only).split(',').map(k => k.trim()).filter(Boolean).slice(0, 200).map(k => (itemByKey(k) || {}).key).filter(Boolean));
+    items = items.filter(it => want.has(it.key));
+  }
   const term = searchable(q.q);
   // (every title of every site and version, and authors; also with punctuation ignored: "Solo Leveling Ragnarok"
   // finds "Solo Leveling: Ragnarok")

@@ -616,7 +616,10 @@ sites added as **sources**, with its metadata and chapter list.
   list (with links to the site) and, for a work you have, **the chapters your library doesn't have**. The other way
   round, a library work's page (for administrators) lists the catalog works matched with it under *Metadata from*,
   each linking to its catalog page (with its sites and chapter count; "matched by title" when it wasn't matched by a
-  site's link). **Not this work** (on either page) removes a wrong match: that catalog work's sites are never
+  site's link). Ideally there is one: when several catalog works are matched with it (often the same work on
+  different sites, not merged yet), a notice says so with **Show them in the catalog**, which opens the catalog
+  showing only those works (`#catalog?only=key1,key2`; *Show all* goes back), ready to select and merge.
+  **Not this work** (on either page) removes a wrong match: that catalog work's sites are never
   matched with that library work again (the next way of matching is tried instead), so the catalog, its missing
   chapters and downloads no longer treat them as the same work. The library work's page lists them as *Not
   matched* with **Undo**; the choice is kept with the work's edits (backups, and a work whose folder comes back).

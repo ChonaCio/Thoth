@@ -842,6 +842,12 @@
         esc(l.site ? providerName(l.site) : linkHost(l.url)) + '</a></li>';
     }), catLines);
     var links = lines.length ? '<ul class="meta-links">' + lines.join('') + '</ul>' : '';
+    // Ideally one catalog work: several are likely the same work on different sites → open the catalog showing just
+    // them (to merge them there if they are)
+    var keys = [], seenKeys = {};
+    (cat || []).forEach(function (c) { if (!seenKeys[c.key]) { seenKeys[c.key] = true; keys.push(c.key); } });
+    if (keys.length > 1) links += '<p class="notice notice--info small meta-several">' + icon('travel_explore') + '<span class="notice__text">' + esc(t('cat.severalMatched', { count: keys.length })) + '</span> ' +
+      '<a class="btn btn--text btn--small" href="#catalog?' + Store.qs({ only: keys.join(','), title: s.title || '' }) + '">' + icon('tune') + esc(t('cat.showThem')) + '</a></p>';
     var localLine = loc.length && isAdmin() && s.localCover ? '<p class="muted small">' + esc(t('msrc.withCover')) + '</p>' : '';
     var locked = md && md.locked ? [].concat(md.locked) : [];
     var status = !md ? t('meta.never')
@@ -2156,7 +2162,7 @@
       '</a></article>';
   }
   // The list's filters as query parameters (also for its exports)
-  var CAT_FILTERS = ['q', 'source', 'lacks', 'inLibrary', 'chapters', 'genre', 'type', 'status', 'sites', 'updated', 'with', 'without', 'author', 'sort'];
+  var CAT_FILTERS = ['q', 'source', 'lacks', 'inLibrary', 'chapters', 'genre', 'type', 'status', 'sites', 'updated', 'with', 'without', 'author', 'only', 'sort'];
   function catFilterParams() { var st = catState(), o = {}; CAT_FILTERS.forEach(function (k) { if (st[k]) o[k] = st[k]; }); return o; }
   // A row of the list view: cover, title, its sites (links), chapters, last update
   function catalogRow(it) {
@@ -2227,6 +2233,8 @@
         '</div>' +
       '</div>' +
       (st.more ? catAdvancedPanel() : '') +
+      (st.only ? '<p class="notice notice--info small cat-only">' + icon('tune') + '<span class="notice__text">' + esc(st.onlyTitle ? t('cat.onlyFor', { title: st.onlyTitle }) : t('cat.only')) + ' ' + esc(t('cat.onlyHelp')) + '</span>' +
+        ' <a class="btn btn--text btn--small" href="#catalog">' + icon('close') + esc(t('cat.onlyClear')) + '</a></p>' : '') +
       '<div id="cat-grid"></div>';
   }
   var CAT_ADV = ['type', 'status', 'sites', 'lacks', 'updated', 'with', 'without', 'author'];
@@ -4278,6 +4286,10 @@
       if (route.param === 'files') return loadCatFiles();
       if (route.param === 'matches') return loadCatMatches();
       var st = catState();
+      // #catalog?only=key1,key2&title=…: only these works (a library work's page links here when several catalog
+      // works are matched with it); any other way to the list shows everything again
+      var only = route.query.get('only') || '';
+      if (only !== st.only) { st.only = only; st.onlyTitle = route.query.get('title') || ''; st.items = null; st.ver = null; }
       api('GET', '/api/catalog/facets').then(function (r) { st.facets = r; if (isCatalogRoute() && !A().parseRoute().param) { A().renderPage(); } }, function () {});
       if (!st.items) fetchCatalog();
     }

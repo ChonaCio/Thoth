@@ -224,6 +224,8 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   ok(marked.inJobs && marked.inJobs.map(j => j.name).sort().join() === 'Best,Other', `catalog works carry the jobs they are in (${marked.inJobs && marked.inJobs.map(j => j.name).join(', ')})`);
   const both = (await call('GET', `/api/catalog?sources=${A.id},${B.id}&limit=50`)).data, onlyB = (await call('GET', `/api/catalog?sources=${B.id}&limit=50`)).data;
   ok(both.total === 4 && onlyB.total === 2 && onlyB.items.every(it => it.sources.some(s => s.sourceId === B.id)), 'the works of several sites at once (sources=a,b)');
+  const onlyTwo = (await call('GET', `/api/catalog?only=${encodeURIComponent(moon[0].sources[1].key + ',' + starKey + ',nope:1')}&limit=50`)).data;
+  ok(onlyTwo.total === 2 && onlyTwo.items.map(it => it.key).sort().join() === [moon[0].key, starKey].sort().join(), 'only=k1,k2: just these works (a site’s entry key finds its work; unknown keys are ignored)');
   // (planning happens in the run's own process: its phase is reported)
   const prog = JSON.parse(fs.readFileSync(path.join(DATA, 'downloads', other.id, 'progress.json'), 'utf8'));
   ok(prog.phase === 'downloading' && prog.total === 0 && prog.status === 'done', 'the run worked out what to download in its own process (nothing, here)');
