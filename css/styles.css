@@ -1186,6 +1186,11 @@ p.merge-group__cmp { flex-direction: row; align-items: center; gap: 6px; }
 .dl-now li { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .dl-now li span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dl-now svg { width: 14px; height: 14px; flex: none; fill: currentColor; }
+/* Check chapters: what the job's works are missing */
+.dl-check { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; display: grid; gap: 6px; }
+.dl-check__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 360px; overflow: auto; }
+.dl-check__work { min-width: 0; }
+.dl-check__line { margin: 2px 0 0; overflow-wrap: anywhere; }
 /* The job's settings: basics, then tabs, each tab a card; the buttons stay at the bottom of the screen */
 .dl-editor { display: flex; flex-direction: column; gap: 16px; padding-bottom: 8px; }
 .dl-editor .tabs { margin: 0; }

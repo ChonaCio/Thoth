@@ -641,6 +641,12 @@ const crawled = async id => until(async () => { const s = (await call('GET', '/a
       m0.total === 2 && m0.items.every(r => r.series.id === sid && r.by === 'title' && r.sites.length === 1) && m0.counts.title === 2 && m0.counts.manual === 0 &&
       harbor && !lib0.items.some(s => s.id === sid) && lib0.counts.library === 1 && (await M('view=matched&by=link')).data.total === 0 && (await M('view=matched&q=nothing+like+it')).data.total === 0,
       `Library matches: the matched pairs (how each was found), the library works without one; administrators only (${m0.items.map(r => r.title + ' · ' + r.sites.join() + ' · ' + r.by).join('; ')})`);
+    // Filtered by number of matches: the library work has 2 catalog works matched with it; each catalog work has 1
+    const libTwo = (await M('view=matched&side=library&count=2%2B')).data, libOne = (await M('view=matched&side=library&count=1')).data;
+    const catOne = (await M('view=matched&side=catalog&count=1')).data, catTwo = (await M('view=matched&side=catalog&count=2')).data;
+    ok(m0.items.every(r => r.libMatches === 2 && r.catMatches === 1) && libTwo.total === 2 && libOne.total === 0 && catOne.total === 2 && catTwo.total === 0 &&
+      m0.counts.several.library === 2 && m0.counts.several.catalog === 0 && (await M('view=matched&count=bogus')).data.total === 2,
+      `filtered by number of matches, either way: library work with 2+ → ${libTwo.total}, with 1 → ${libOne.total}; catalog work with 1 → ${catOne.total}, with 2 → ${catTwo.total}`);
     const other = cat.items.find(it => !it.inLibrary && it.title !== 'Secret');
     const set1 = await call('POST', '/api/catalog/matches', { key: other.key, series: harbor.id });
     const otherNow = (await call('GET', `/api/catalog/work?key=${encodeURIComponent(other.key)}`)).data.work;

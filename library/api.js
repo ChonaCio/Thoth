@@ -875,7 +875,9 @@ async function handle(ctx) {
       if (method === 'PATCH') return send(200, { job: downloads.updateJob(m[1], b) });
       if (method === 'DELETE') { downloads.removeJob(m[1]); return send(200, { ok: true }); }
     }
-    if ((m = /^\/api\/downloads\/jobs\/([\w-]+)\/(run|stop|retry|works|restore-excluded)$/.exec(p)) && method === 'POST') {
+    if ((m = /^\/api\/downloads\/jobs\/([\w-]+)\/(run|stop|retry|works|restore-excluded|recheck)$/.exec(p)) && method === 'POST') {
+      // Check chapters: every chapter matched again with the library → what's missing (records of files gone fixed)
+      if (m[2] === 'recheck') return send(200, downloads.recheck(m[1]));
       // { full?: a full pass } | { covers: true — Save missing covers: no chapters, the covers of the folders without one }
       if (m[2] === 'run') return send(202, downloads.run(m[1], b.covers ? { coversOnly: true } : { full: Boolean(b.full) }));
       // { force?: cancel now — chapters still downloading are dropped, not saved }
@@ -945,7 +947,7 @@ async function handle(ctx) {
     // POST /api/catalog/matches { key, series }          → match by hand (also "Confirm" a match found by title)
     // POST /api/catalog/matches/remove { key, series }   → not matched any more ("Not this work")
     if (p === '/api/catalog/matches' && method === 'GET') {
-      return send(200, catalog.libraryMatches({ view: q.get('view') || 'matched', library: q.get('library') || '', by: q.get('by') || '', q: q.get('q') || '', offset: q.get('offset'), limit: q.get('limit') }));
+      return send(200, catalog.libraryMatches({ view: q.get('view') || 'matched', library: q.get('library') || '', by: q.get('by') || '', q: q.get('q') || '', side: q.get('side') === 'catalog' ? 'catalog' : 'library', count: q.get('count') || '', offset: q.get('offset'), limit: q.get('limit') }));
     }
     if (p === '/api/catalog/matches' && method === 'POST') return send(200, catalog.setLibraryMatch(String((body || {}).key || ''), String((body || {}).series || '')));
     if (p === '/api/catalog/matches/remove' && method === 'POST') return send(200, catalog.clearLibraryMatch(String((body || {}).key || ''), String((body || {}).series || '')));

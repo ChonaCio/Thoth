@@ -60,6 +60,31 @@
     if (r.current && r.current.length) html += '<ul class="dl-now small">' + r.current.map(function (c) { return '<li>' + icon('download') + '<span>' + esc(c) + '</span></li>'; }).join('') + '</ul>';
     return html;
   }
+  // Check chapters: what the job's works are missing, after matching every chapter again with the library
+  function checkPanel(j) {
+    var c = (st.checks || {})[j.id];
+    if (!c) return '';
+    var close = '<button type="button" class="btn btn--text btn--small" data-dl="recheck-close" data-id="' + esc(j.id) + '">' + icon('close') + esc(t('common.close')) + '</button>';
+    if (c.loading) return '<div class="dl-check">' + spinner + '</div>';
+    if (c.error) return '<div class="dl-check">' + errorBanner(c.error) + close + '</div>';
+    var r = c.result, k = r.checked;
+    var line = function (label, list, cls) {
+      return list.length ? '<p class="small dl-check__line' + (cls ? ' ' + cls : '') + '"><strong>' + esc(t(label, { count: list.length })) + '</strong> ' + esc(list.join(', ')) + '</p>' : '';
+    };
+    var rows = r.works.map(function (w) {
+      return '<li class="dl-check__work"><a href="#downloads/work?job=' + encodeURIComponent(j.id) + '&key=' + encodeURIComponent(w.key) + '">' + esc(w.title) + '</a>' +
+        (w.edition && w.edition !== 'base' ? ' <span class="badge">' + esc(t('edition.' + w.edition)) + '</span>' : '') + ' <span class="muted small">· ' + esc(w.folder) + '</span>' +
+        line('dl.chk.missing', w.missing) + line('dl.chk.locked', w.locked) + line('dl.chk.failed', w.failed) + line('dl.chk.nosource', w.nosource) +
+        line('dl.chk.gaps', w.gaps, 'muted') + line('dl.chk.gone', w.gone) + line('dl.chk.relinked', w.relinked, 'muted') + '</li>';
+    }).join('');
+    var sum = t('dl.chk.summary', { works: k.works, chapters: k.chapters, have: k.inLibrary }) + ' ' +
+      (r.works.length ? t('dl.chk.found', { missing: r.missing, locked: r.locked, failed: r.failed, nosource: r.nosource, gaps: r.gaps }) : t('dl.chk.allThere'));
+    var fixed = r.relinked || r.gone ? '<p class="small">' + esc(t('dl.chk.fixed', { relinked: r.relinked, gone: r.gone })) + '</p>' : '';
+    var dl = r.missing && !j.run ? b2('run', 'play', t('dl.chk.downloadNow', { count: r.missing }), j.id) : '';
+    return '<div class="dl-check" role="region" aria-label="' + esc(t('dl.recheck')) + '"><p class="small"><strong>' + esc(t('dl.recheck')) + ':</strong> ' + esc(sum) + '</p>' + fixed +
+      (rows ? '<ul class="dl-check__list">' + rows + '</ul>' : '') + '<div class="cat-src__group">' + dl + close + '</div></div>';
+  }
+  function b2(act, ic, label, id) { return '<button type="button" class="btn btn--outline btn--small" data-dl="' + act + '" data-id="' + esc(id) + '">' + icon(ic) + esc(label) + '</button>'; }
   function jobCard(j) {
     var busy = Boolean(j.run);
     var b = function (o) {
@@ -79,13 +104,14 @@
         (c.failed ? '<span class="dl-stat dl-stat--failed">' + icon('close') + esc(t('dl.failedCount', { count: c.failed })) + '</span>' : '') +
         (j.blacklisted ? '<span class="dl-stat">' + icon('block') + esc(t('dl.blacklistedCount', { count: j.blacklisted })) + '</span>' : '') + '</p>' +
       '<p class="muted small">' + (j.lastRunAt ? esc(t('dl.lastRun', { time: when(j.lastRunAt), status: j.lastStatus || '' })) : esc(t('dl.neverRun'))) + (j.fullPassAt ? ' · ' + esc(t('dl.fullPassAt', { time: when(j.fullPassAt) })) : '') + '</p>' +
-      runLine(j) +
+      runLine(j) + checkPanel(j) +
       '<div class="cat-src__actions">' +
         '<div class="cat-src__group" role="group" aria-label="' + esc(t('dl.grpRun')) + '">' +
           b({ act: 'run', cls: 'btn--primary', icon: 'play', label: t('dl.runNow'), title: t('dl.runNowHelp'), off: busy, why: t('dl.why.running') }) +
           b({ act: 'run-full', icon: 'sync', label: t('dl.fullPass'), title: t('dl.fullPassHelp'), off: busy, why: t('dl.why.running') }) +
           b({ act: 'stop', icon: 'stop', label: t('proc.stop'), title: t('dl.stopHelp'), off: !busy || (j.run && j.run.stopping), why: busy ? t('dl.stoppingNow') : t('dl.why.notRunning') }) +
           (busy && j.run.status === 'running' ? b({ act: 'cancel', cls: 'btn--outline btn--danger', icon: 'cancel', label: t('dl.cancelNow'), title: t('dl.cancelNowHelp'), off: j.run.cancelling, why: t('dl.cancellingNow') }) : '') +
+          b({ act: 'recheck', icon: 'fact_check', label: t('dl.recheck'), title: t('dl.recheckHelp'), off: busy || ((st.checks || {})[j.id] || {}).loading, why: t('dl.why.running') }) +
           b({ act: 'run-covers', icon: 'image', label: t('dl.saveCovers'), title: t('dl.saveCoversHelp'), off: busy, why: t('dl.why.running') }) +
           (c.failed ? b({ act: 'retry-job', icon: 'restart_alt', label: t('dl.retryFailed', { count: c.failed }), title: t('dl.retryFailedHelp'), off: busy, why: t('dl.why.running') }) : '') +
         '</div>' +
@@ -454,6 +480,14 @@
         return;
       }
       if (act === 'run' || act === 'run-full') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/run', { full: act === 'run-full' }).then(function () { A().toast(t('dl.started')); loadList(); }, fail);
+      if (act === 'recheck') {
+        if (!st.checks) st.checks = {};
+        var chk = st.checks[id] = { loading: true };
+        rerender();
+        return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/recheck', {}).then(function (r) { chk.result = r; }, function (err) { chk.error = err; })
+          .then(function () { chk.loading = false; if (st.checks[id] === chk) loadList(); });
+      }
+      if (act === 'recheck-close') { if (st.checks) delete st.checks[id]; return rerender(); }
       if (act === 'run-covers') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/run', { covers: true }).then(function () { A().toast(t('dl.coversStarted')); loadList(); }, fail);
       if (act === 'stop') return api('POST', '/api/downloads/jobs/' + encodeURIComponent(id) + '/stop', {}).then(function () { A().toast(t('dl.stopping')); loadList(); }, fail);
       if (act === 'cancel') {

@@ -1962,7 +1962,7 @@
    * matched with, and pairs rejected with "Not this work". A match can be confirmed (kept even if titles change),
    * changed to another library work, removed, or set by hand (a search under the row). */
   function cmState() {
-    if (!cache.catMatches) cache.catMatches = { view: 'matched', library: '', by: '', q: '', data: null, items: [], loading: false, error: null, pick: null, busy: false };
+    if (!cache.catMatches) cache.catMatches = { view: 'matched', library: '', by: '', side: 'library', count: '', q: '', data: null, items: [], loading: false, error: null, pick: null, busy: false };
     return cache.catMatches;
   }
   var onMatchesTab = function () { var r = A().parseRoute(); return r.name === 'catalog' && r.param === 'matches'; };
@@ -1972,7 +1972,7 @@
     st.loading = true; st.error = null;
     if (!more) st.pick = null;
     if (onMatchesTab()) A().renderPage();
-    return api('GET', '/api/catalog/matches?' + Store.qs({ view: st.view, library: st.library, by: st.view === 'matched' ? st.by : '', q: st.q, offset: offset, limit: 100 }))
+    return api('GET', '/api/catalog/matches?' + Store.qs({ view: st.view, library: st.library, by: st.view === 'matched' ? st.by : '', side: st.view === 'matched' && st.count ? st.side : '', count: st.view === 'matched' ? st.count : '', q: st.q, offset: offset, limit: 100 }))
       .then(function (r) { st.data = r; st.items = more ? st.items.concat(r.items) : r.items; }, function (e) { st.error = e; })
       .then(function () { st.loading = false; if (onMatchesTab()) A().renderPage(); });
   }
@@ -2009,19 +2009,30 @@
         '<select class="select select--compact" id="cm-library" aria-label="' + esc(t('ren.library')) + '"><option value="">' + esc(t('nav.allLibraries')) + '</option>' +
           libs.map(function (l) { return '<option value="' + esc(l.id) + '"' + (st.library === l.id ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('') + '</select>' +
         (st.view === 'matched' ? '<select class="select select--compact" id="cm-by" aria-label="' + esc(t('cm.byLabel')) + '"><option value="">' + esc(t('cm.byAny')) + '</option>' +
-          ['link', 'title', 'manual'].map(function (b) { return '<option value="' + b + '"' + (st.by === b ? ' selected' : '') + '>' + esc(t('cm.by.' + b)) + '</option>'; }).join('') + '</select>' : '') +
+          ['link', 'title', 'manual'].map(function (b) { return '<option value="' + b + '"' + (st.by === b ? ' selected' : '') + '>' + esc(t('cm.by.' + b)) + '</option>'; }).join('') + '</select>' +
+          // How many matches the library work has (catalog works matched with it), or the catalog work has
+          '<select class="select select--compact" id="cm-side" aria-label="' + esc(t('cm.sideLabel')) + '">' +
+            ['library', 'catalog'].map(function (s) { return '<option value="' + s + '"' + (st.side === s ? ' selected' : '') + '>' + esc(t('cm.side.' + s)) + '</option>'; }).join('') + '</select>' +
+          '<select class="select select--compact" id="cm-count" aria-label="' + esc(t('cm.countLabel')) + '">' +
+            [['', 'cm.count.any'], ['1', 'cm.count.one'], ['2+', 'cm.count.several'], ['2', 'cm.count.exactly'], ['3', 'cm.count.exactly'], ['4+', 'cm.count.atLeast']].map(function (o) {
+              return '<option value="' + o[0] + '"' + (st.count === o[0] ? ' selected' : '') + '>' + esc(t(o[1], { count: parseInt(o[0], 10) || 0 })) + '</option>';
+            }).join('') + '</select>' : '') +
       '</div></div>';
     if (st.error) return head + errorBanner(st.error);
     if (!d) return head + spinner;
     if (st.view === 'matched' && c.title && !st.by) head += '<p class="notice notice--info small">' + esc(t('cm.titleNote', { count: c.title })) + '</p>';
+    if (st.view === 'matched' && c.several && c.several.library && !st.count) head += '<p class="notice notice--info small">' + esc(t('cm.severalNote', { count: c.several.library })) +
+      ' <button type="button" class="btn btn--text btn--small" data-lib="cm-several">' + esc(t('cm.severalShow')) + '</button></p>';
     if (!st.items.length) return head + (st.loading ? spinner : emptyState(st.view === 'rejected' ? 'link_off' : 'check', '', t('cm.empty.' + st.view)));
     var rows = st.items.map(function (r, i) {
       var id = st.view + ':' + i, picking = st.pick && st.pick.row === id;
       var acts = '', body;
       if (st.view === 'matched') {
         body = '<div class="cm-row__side"><a href="#catalog/work?key=' + encodeURIComponent(r.key) + '">' + esc(r.title) + '</a>' + cmEdition(r.edition) +
-            ' <span class="muted small">· ' + esc(r.sites.join(', ')) + ' · ' + esc(t('cat.chapters', { count: r.chapters })) + '</span></div>' +
-          '<span class="cm-row__arrow" aria-hidden="true">⇄</span><div class="cm-row__side">' + cmSeries(r.series) + '</div>' + cmBy(r.by);
+            ' <span class="muted small">· ' + esc(r.sites.join(', ')) + ' · ' + esc(t('cat.chapters', { count: r.chapters })) + '</span>' +
+            (r.catMatches > 1 ? ' <span class="badge badge--warn" title="' + esc(t('cm.catManyHelp')) + '">' + esc(t('cm.catMany', { count: r.catMatches })) + '</span>' : '') + '</div>' +
+          '<span class="cm-row__arrow" aria-hidden="true">⇄</span><div class="cm-row__side">' + cmSeries(r.series) +
+            (r.libMatches > 1 ? ' <span class="badge badge--warn" title="' + esc(t('cm.libManyHelp')) + '">' + esc(t('cm.libMany', { count: r.libMatches })) + '</span>' : '') + '</div>' + cmBy(r.by);
         acts = (r.by === 'title' ? '<button type="button" class="btn btn--text btn--small" data-lib="cm-confirm" data-row="' + i + '" title="' + esc(t('cm.confirmHelp')) + '">' + icon('push_pin') + esc(t('cm.confirm')) + '</button>' : '') +
           '<button type="button" class="btn btn--text btn--small" data-lib="cm-change" data-row="' + i + '">' + icon('swap_horiz') + esc(t('cm.change')) + '</button>' +
           '<button type="button" class="btn btn--text btn--small btn--danger" data-lib="cm-remove" data-row="' + i + '" title="' + esc(t('cat.unmatchHelp')) + '">' + icon('link_off') + esc(t('cat.unmatch')) + '</button>';
@@ -2084,6 +2095,8 @@
       var st = cmState();
       if (e.target.id === 'cm-library') { st.library = e.target.value; loadCatMatches(); }
       if (e.target.id === 'cm-by') { st.by = e.target.value; loadCatMatches(); }
+      if (e.target.id === 'cm-side') { st.side = e.target.value; if (st.count) loadCatMatches(); }
+      if (e.target.id === 'cm-count') { st.count = e.target.value; loadCatMatches(); }
     });
     document.addEventListener('click', function (e) {
       var b = e.target.closest('[data-lib^="cm-"]');
@@ -2092,6 +2105,7 @@
       switch (b.dataset.lib) {
         case 'cm-view': st.view = b.dataset.view; st.items = []; st.data = st.data && Object.assign({}, st.data, { total: 0 }); return loadCatMatches();
         case 'cm-more': return loadCatMatches(true);
+        case 'cm-several': st.side = 'library'; st.count = '2+'; return loadCatMatches();
         case 'cm-confirm': return cmAct('POST', '/api/catalog/matches', { key: r.key, series: r.series.id }, 'cm.confirmedDone');
         case 'cm-remove':
           if (!confirm(t('cat.unmatchConfirm', { title: r.series.title }))) return;

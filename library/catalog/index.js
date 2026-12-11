@@ -887,16 +887,38 @@ function matchedRows() {
         by: x.inLibrary.by, series: seriesRow(db.series[x.inLibrary.seriesId]) });
     }
   }
+  // How many matches each side has: libMatches = the catalog works matched with the row's library work (any of
+  // their versions); catMatches = the library works (a work and its versions count once) the row's catalog work is
+  // matched with (any of its versions)
+  const byLib = new Map(), byCat = new Map();
+  for (const r of out) {
+    if (!byLib.has(r.series.id)) byLib.set(r.series.id, new Set());
+    byLib.get(r.series.id).add(r.workKey);
+    if (!byCat.has(r.workKey)) byCat.set(r.workKey, new Set());
+    byCat.get(r.workKey).add(store.workOwnerId(db.series[r.series.id]));
+  }
+  for (const r of out) { r.libMatches = byLib.get(r.series.id).size; r.catMatches = byCat.get(r.workKey).size; }
   return out;
 }
+// A number of matches as filtered: '1', '2', '3' (exactly), '2+', '4+' (at least) → a test, or null (any)
+function countTest(count) {
+  const m = /^(\d{1,3})(\+?)$/.exec(String(count || '').trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  return m[2] ? x => x >= n : x => x === n;
+}
 // view: 'matched' (catalog work ↔ library work), 'library' (library works no catalog work is matched with),
-// 'rejected' ("Not this work"). Filters: library, by ('link' | 'title' | 'manual'), q (words of either title).
-// → { view, total, offset, items, counts: { matched, title, manual, library, rejected } }
-function libraryMatches({ view = 'matched', library = '', by = '', q = '', offset = 0, limit = 100 } = {}) {
+// 'rejected' ("Not this work"). Filters: library, by ('link' | 'title' | 'manual'), q (words of either title);
+// matched only: count ('1', '2+'…) with side ('library': the library work's number of catalog matches — the rows
+// then sorted by library work, its matches together — or 'catalog': the catalog work's number of library matches).
+// → { view, total, offset, items, counts: { matched, title, manual, library, rejected, several: { library, catalog } } }
+function libraryMatches({ view = 'matched', library = '', by = '', q = '', side = 'library', count = '', offset = 0, limit = 100 } = {}) {
   const words = normTitle(q).split(' ').filter(Boolean);
   const has = (...texts) => { if (!words.length) return true; const all = normTitle(texts.filter(Boolean).join(' ')); return words.every(w => all.includes(w)); };
   const inLib = s => !library || s.libraryId === library;
   const matched = matchedRows();
+  const sideOf = side === 'catalog' ? r => r.catMatches : r => r.libMatches;
+  const nTest = countTest(count);
   const matchedIds = new Set(matched.map(r => r.series.id));
   const libraryRows = Object.values(db.series).filter(s => !s.hidden && !matchedIds.has(s.id)).map(seriesRow);
   const rejected = [];
@@ -906,7 +928,8 @@ function libraryMatches({ view = 'matched', library = '', by = '', q = '', offse
   }
   const sortBy = f => (a, b) => store.collator.compare(f(a), f(b));
   const lists = {
-    matched: matched.filter(r => inLib(r.series) && (!by || r.by === by) && has(r.title, r.series.title)).sort(sortBy(r => r.title + '\0' + r.edition)),
+    matched: matched.filter(r => inLib(r.series) && (!by || r.by === by) && (!nTest || nTest(sideOf(r))) && has(r.title, r.series.title))
+      .sort(sortBy(nTest && side !== 'catalog' ? r => r.series.title + '\0' + r.series.edition + '\0' + r.series.id + '\0' + r.title + '\0' + r.edition : r => r.title + '\0' + r.edition)),
     library: libraryRows.filter(r => inLib(r) && has(r.title, r.path)).sort(sortBy(r => r.title)),
     rejected: rejected.filter(r => inLib(r.series) && has(r.title, r.series.title)).sort(sortBy(r => r.title))
   };
@@ -915,7 +938,9 @@ function libraryMatches({ view = 'matched', library = '', by = '', q = '', offse
   return {
     view: lists[view] ? view : 'matched', total: list.length, offset: off, items: list.slice(off, off + lim),
     counts: { matched: matched.length, title: matched.filter(r => r.by === 'title').length, manual: matched.filter(r => r.by === 'manual').length,
-      library: libraryRows.length, rejected: rejected.length }
+      library: libraryRows.length, rejected: rejected.length,
+      // (pairs whose library work has several catalog matches, or whose catalog work has several library matches)
+      several: { library: matched.filter(r => r.libMatches > 1).length, catalog: matched.filter(r => r.catMatches > 1).length } }
   };
 }
 // Match a catalog work's version (key: its version's key, or a site's entry) with a library work by hand: its sites'

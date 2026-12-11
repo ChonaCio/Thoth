@@ -619,7 +619,10 @@ sites added as **sources**, with its metadata and chapter list.
   (a work's Colored version is matched with the library's Colored work). Three lists: **Matched** (each pair with
   how it was found: *by link*, *by title* — worth checking, a note says how many — or *by hand*), **Library works
   without a match**, and **Marked "Not this work"**; search, a library filter and (for matched) a *matched by*
-  filter. Actions: **Confirm** a title match (kept even if a title changes later), **Change** it to another library
+  filter, and a filter by **number of matches**, either way: the library work's (how many catalog works are matched
+  with it — the pairs then listed by library work, so they sit together) or the catalog work's (how many library
+  works it's matched with): only one, two or more, exactly 2 or 3, 4 or more. A pair whose work has several matches
+  shows how many, and a note offers to list the library works matched with several catalog works. Actions: **Confirm** a title match (kept even if a title changes later), **Change** it to another library
   work, **Not this work**, **Match…** a library work with a catalog work picked by search, and **Match again** for
   a removed pair. A match set by hand wins over the automatic ones; removing it gives the automatic match back (and
   marks that pair *Not this work*). Matches set by hand are kept with the work's edits, like *Not this work*.
@@ -997,6 +1000,12 @@ a work's page in the catalog (its **Download** box: add it to a job, or start a 
   work's cover when there's no metadata cover); a folder that already has one keeps it. It can be turned off per job.
   Covers are saved for the folders that get chapters in a run; **Save missing covers** on the job's card downloads
   no chapters and saves a cover into every folder of the job's works that has none.
+- **Check chapters** (job card): matches every chapter of the job's works again with the library and its folders,
+  downloads nothing, and lists per work what's missing: chapters to download (the next run takes them), locked
+  (premium everywhere), failed, on no site the job downloads from, and gaps (numbers up to the last chapter that
+  neither the library nor any site has). A downloaded chapter whose file was renamed by hand is found again by its
+  number; one whose file is gone (and isn't in the library elsewhere) is downloaded again by the next run. A
+  **Download the N missing now** button starts a run.
 - **Matched work's metadata** (off by default): when the catalog work is matched with a work of the library, its
   metadata (authors, genres, tags, summary, year and publisher, as set by Edit or Identify) goes into the chapters'
   `ComicInfo.xml` instead of the site's, and its cover (chosen in Edit, a folder source's or Identify's, else its

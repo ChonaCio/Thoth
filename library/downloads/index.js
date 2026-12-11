@@ -290,7 +290,14 @@ function onDisk(folder) {
   const m = diskMemo.get(folder);
   let mtime = null; try { mtime = fs.statSync(folder).mtimeMs; } catch { /* not there yet */ }
   if (m && m.mtime === mtime && Date.now() - m.at < 5000) return new Set(m.set);
-  const set = new Set();
+  const set = new Set(filesByNumber(folder).keys());
+  if (diskMemo.size > 2000) diskMemo.clear();
+  diskMemo.set(folder, { at: Date.now(), mtime, set });
+  return new Set(set);
+}
+// The book files in a folder by their chapter number (as the file name says it): number → file name
+function filesByNumber(folder) {
+  const out = new Map();
   let names = [];
   try { names = fs.readdirSync(folder); } catch { /* not there yet */ }
   for (const name of names) {
@@ -298,11 +305,9 @@ function onDisk(folder) {
     const base = name.replace(BOOK_FILE, '');
     const hit = /(?:^|[\s._-])(?:chapter|chap|ch|c|episode|ep|e|#)[\s._-]*0*(\d+(?:\.\d+)?)/i.exec(base) || /^0*(\d+(?:\.\d+)?)(?:\D|$)/.exec(base);
     const n = hit && numText(hit[1]);
-    if (n) set.add(n);
+    if (n && !out.has(n)) out.set(n, name);
   }
-  if (diskMemo.size > 2000) diskMemo.clear();
-  diskMemo.set(folder, { at: Date.now(), mtime, set });
-  return new Set(set);
+  return out;
 }
 const readState = id => { try { return JSON.parse(fs.readFileSync(path.join(jobDir(id), 'state.json'), 'utf8')); } catch { return { chapters: {} }; } };
 const chapterKey = (workKey, edition, c) => `${workKey}|${edition}|${numText(c.n) || 't:' + String(c.t || '').toLowerCase()}`;
@@ -699,6 +704,56 @@ function retry(id, { key = null, chapter = null, locked = false, now = false } =
   if (now && keys.length) out.run = run(id, { reason: 'retry', only: keys }).status;
   return out;
 }
+// Check chapters: every chapter of the job's works matched again with the library and its folders, to see what's
+// missing. A chapter recorded as downloaded whose file is gone is matched again with the file of its number in the
+// folder (renamed or replaced by hand: relinked); with none, and the library without it, its record is dropped (gone:
+// downloaded again by the next run). Then per version: the chapters the sites have that the library hasn't (by
+// state: pending — the next run downloads them —, locked, failed, nosource) and the gaps (whole numbers between 1
+// and the last chapter that neither the library nor any site has).
+// → { checked: { works, versions, chapters, inLibrary }, relinked, gone, missing, locked, failed, nosource, gaps, works: [rows with something] }
+function recheck(id) {
+  const j = mustJob(id);
+  if (liveRun(id)) throw err(409, 'running', 'The job is downloading now: try again when it ends');
+  const state = readState(j.id);
+  let changed = false;
+  const out = { checked: { works: 0, versions: 0, chapters: 0, inLibrary: 0 }, relinked: 0, gone: 0, missing: 0, locked: 0, failed: 0, nosource: 0, gaps: 0, works: [] };
+  const lib = db.libraries[j.libraryId];
+  const LIST = 300;
+  for (const w of jobWorks(j)) {
+    if (!w.item) continue;
+    out.checked.works++;
+    for (const v of versionsOf(j, w.item)) {
+      let vc; try { vc = versionChapters(j, w, v, state); } catch { continue; }
+      out.checked.versions++;
+      const folder = vc.target.folder, files = filesByNumber(folder);
+      const row = { key: w.key, title: w.title, edition: v.edition, folder: lib ? path.relative(lib.root, folder) : folder, relinked: [], gone: [], missing: [], locked: [], failed: [], nosource: [], gaps: [] };
+      const label = c => numText(c.n) || String(c.t || '?');
+      for (const c of vc.chapters) {
+        out.checked.chapters++;
+        const st = c.state, n = numText(c.n);
+        if (st && st.status === 'done' && !(st.file && fs.existsSync(st.file))) {
+          if (n && files.has(n)) { st.file = path.join(folder, files.get(n)); row.relinked.push(label(c)); changed = true; }
+          else if (!c.inLibrary) { delete state.chapters[c.key]; c.state = null; row.gone.push(label(c)); changed = true; }
+        }
+        const s = statusOf(c);
+        if (s === 'done' || s === 'covered') { if (c.inLibrary || (c.state && c.state.status === 'done')) out.checked.inLibrary++; continue; }
+        (s === 'pending' ? row.missing : row[s] || row.missing).push(label(c));
+      }
+      // Gaps: whole numbers up to the last chapter known (the library's or a site's) that nobody has
+      const known = new Set(vc.target.have);
+      for (const c of vc.chapters) { const n = numText(c.n); if (n) known.add(n); }
+      const last = Math.max(0, ...[...known].map(Number).filter(Number.isFinite));
+      if (known.size) for (let i = 1; i <= Math.min(last, 5000); i++) if (!known.has(String(i))) row.gaps.push(String(i));
+      for (const k of ['relinked', 'gone', 'missing', 'locked', 'failed', 'nosource', 'gaps']) { out[k] += row[k].length; row[k] = row[k].sort((a, b) => parseFloat(a) - parseFloat(b)).slice(0, LIST); }
+      if (['relinked', 'gone', 'missing', 'locked', 'failed', 'nosource', 'gaps'].some(k => row[k].length) && out.works.length < 1000) out.works.push(row);
+    }
+  }
+  if (changed) {
+    fs.mkdirSync(jobDir(j.id), { recursive: true });
+    fs.writeFileSync(path.join(jobDir(j.id), 'state.json'), JSON.stringify(state));
+  }
+  return out;
+}
 // Files renamed by a file job (old path → new path): the jobs' records of downloaded chapters follow, so a full pass
 // doesn't take them for gone (a job downloading now keeps its records: its chapters are found by number anyway)
 function renamedFiles(moves) {
@@ -752,5 +807,5 @@ function info() {
     next: next ? { jobId: next.id, name: next.name, at: next.nextRunAt } : null };
 }
 
-module.exports = { splitChapters, statusOf, renamedFiles, list, get, createJob, updateJob, removeJob, addWorks, removeWork, restoreExcluded, workChapters, retry, run, stop, start, pump, plan, planFor, jobsOfWork, info, markItems, jobIndex,
+module.exports = { splitChapters, statusOf, renamedFiles, list, get, createJob, updateJob, removeJob, addWorks, removeWork, restoreExcluded, workChapters, retry, recheck, run, stop, start, pump, plan, planFor, jobsOfWork, info, markItems, jobIndex,
   nextRun, cleanSchedule, chapterFileName, VERSIONS };

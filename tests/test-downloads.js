@@ -290,6 +290,24 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
     await call('DELETE', `/api/downloads/jobs/${cj.id}`);
   }
 
+  // ---- Check chapters: every chapter matched again with the library; what's missing ----
+  {
+    const moonS = (await call('GET', '/api/series?limit=50')).data.items.find(s => s.title === 'Moon Walk');
+    fs.renameSync(path.join(folder, 'Chapter 2.cbz'), path.join(folder, 'Moon Walk c002.cbz')); // (renamed by hand)
+    fs.rmSync(path.join(folder, 'Chapter 3.cbz')); // (deleted)
+    await call('POST', `/api/libraries/${L}/scan`, {});
+    await until(async () => (await call('GET', `/api/series/${moonS.id}`)).data.books.length === 2, 30000);
+    const rc = await call('POST', `/api/downloads/jobs/${job.id}/recheck`, {});
+    const row = rc.data && rc.data.works[0];
+    ok(rc.status === 200 && row && row.relinked.join() === '2' && row.gone.join() === '3' && row.missing.join() === '3' && row.locked.join() === '4' && !row.gaps.length &&
+      rc.data.checked.chapters === 4 && rc.data.relinked === 1 && rc.data.gone === 1,
+      `Check chapters: a downloaded chapter renamed by hand is found again (2), one deleted is missing and downloaded again next run (3), the locked one listed (4) (${JSON.stringify(row)})`);
+    const ch2 = (await call('GET', `/api/downloads/jobs/${job.id}/work?key=${encodeURIComponent(moon[0].key)}`)).data.work.versions[0].chapters;
+    ok(ch2.find(c => c.n === '3' || c.n === 3).status === 'pending' && ch2.find(c => String(c.n) === '2').status === 'done', 'its chapters as the check left them: 3 waiting to be downloaded, 2 still downloaded');
+    ok((await call('POST', `/api/downloads/jobs/nope/recheck`, {})).status === 404, 'Check chapters of a job that doesn’t exist: 404');
+    fs.renameSync(path.join(folder, 'Moon Walk c002.cbz'), path.join(folder, 'Chapter 2.cbz')); // (as before for what follows)
+  }
+
   // ---- editing, removing ----
   const ed = (await call('PATCH', `/api/downloads/jobs/${job.id}`, { name: 'Moon (edited)', versions: ['base', 'colored'], minChapter: 2 })).data.job;
   ok(ed.name === 'Moon (edited)' && ed.versions.join() === 'base,colored' && ed.minChapter === 2 && ed.worksCount === 1, 'a job edited (name, versions, chapter range)');
