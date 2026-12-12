@@ -249,7 +249,8 @@ function chapterFileName(c) {
 }
 // Where a version of a work goes in the library: its series' folder when the library has it, else a new folder
 // named after it ("Title", "Title (Colored)")
-function targetOf(job, unit, edition) {
+// (light: the folder and work only, not the chapters it has)
+function targetOf(job, unit, edition, { light = false } = {}) {
   const lib = db.libraries[job.libraryId];
   // The library's work only when it's this version: a version set by hand (one site's entry made Colored) is matched
   // to the work as a whole, whose folder is the Regular one's — that version gets its own folder, or its own work
@@ -258,6 +259,8 @@ function targetOf(job, unit, edition) {
   const sameEd = x => x && x.libraryId === job.libraryId && !x.oneshot && x.relPath != null && String(store.seriesMeta(x).edition || 'base') === ed;
   let s = unit.inLibrary && db.series[unit.inLibrary.seriesId];
   if (s && !sameEd(s)) s = (worksByKey().get(s.libraryId + '\0' + store.seriesMeta(s).workKey) || []).find(sameEd) || null;
+  if (s && sameEd(s) && light) return { folder: path.join(lib.root, s.relPath), have: null, seriesId: s.id };
+  if (!s && light) return { folder: path.join(lib.root, workFolderName(unit.title, edition)), have: null, seriesId: null };
   if (s && sameEd(s)) {
     const have = new Set(store.booksOf(s.id).map(b => numText(store.bookMeta(b).number)).filter(Boolean));
     const folder = path.join(lib.root, s.relPath);
@@ -266,6 +269,42 @@ function targetOf(job, unit, edition) {
   }
   const folder = path.join(lib.root, workFolderName(unit.title, edition)); // (the same rule as File management → Folders)
   return { folder, have: onDisk(folder), seriesId: null };
+}
+// A version downloaded into a library work's folder is that catalog work: its sites' entries are matched with the
+// library work as by hand (Catalog → Library matches), so the catalog doesn't take other works for it by a title
+// they share. Not where an administrator said otherwise: "Not this work" for that pair, or an entry matched by hand
+// with another library work. After a run's library scan, and before each run. → how many library works were tied
+function tieDownloaded(job) {
+  const lib = db.libraries[job.libraryId];
+  if (!lib) return 0;
+  // (the versions with chapters downloaded: chapter keys are "work|version|number")
+  const done = new Set(Object.entries(readState(job.id).chapters || {}).filter(([, c]) => c && c.status === 'done').map(([k]) => k.split('|').slice(0, 2).join('|')));
+  if (!done.size) return 0;
+  const norm = p => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  const byFolder = new Map(), handTo = new Map();
+  for (const s of Object.values(db.series)) {
+    for (const k of s.catalogMatched || []) handTo.set(k, s.id);
+    if (s.libraryId === job.libraryId && !s.hidden && s.relPath != null) byFolder.set(norm(path.join(lib.root, s.relPath)), s);
+  }
+  let tied = 0;
+  for (const w of jobWorks(job)) {
+    if (!w.item) continue;
+    for (const v of versionsOf(job, w.item)) {
+      if (!done.has(w.key + '|' + v.edition)) continue;
+      let target; try { target = targetOf(job, v.item, v.edition, { light: true }); } catch { continue; }
+      const s = byFolder.get(norm(target.folder));
+      if (!s) continue;
+      const keys = (v.item.sources || []).map(x => x.key), no = new Set(s.catalogUnmatched || []);
+      if (!keys.length || keys.some(k => no.has(k))) continue;
+      const add = keys.filter(k => !handTo.has(k));
+      if (!add.length) continue;
+      s.catalogMatched = [...new Set((s.catalogMatched || []).concat(add))];
+      for (const k of add) handTo.set(k, s.id);
+      store.saveLibrary({ series: s });
+      tied++;
+    }
+  }
+  return tied;
 }
 // The library's works by library and work (its versions together), rebuilt when the library changes
 let worksMemo = { ver: null, map: null };
@@ -509,6 +548,7 @@ const runTitle = (j, full, only, coversOnly) => `${coversOnly ? 'Saving missing 
 function startRun(q) {
   const j = db.downloadJobs[q.jobId];
   if (!j) return;
+  try { tieDownloaded(j); } catch (e) { console.error('[downloads] matching the downloaded works:', e.message); }
   const dir = jobDir(j.id);
   fs.mkdirSync(dir, { recursive: true });
   // What to download is worked out by the run's own process (plan, in runner.js), not here: with thousands of
@@ -589,7 +629,12 @@ function pump() {
     Object.assign(j, { lastRunId: p.runId, lastRunAt: p.finishedAt, lastStatus: summary, nextRunAt: j.enabled ? nextRun(j.schedule) : null });
     if (full && p.status === 'done') j.fullPassAt = p.finishedAt;
     store.saveLibrary();
-    if ((p.ok || p.covers) && db.libraries[j.libraryId]) require('../scanner').scanLibrary(j.libraryId, { mode: 'quick', reason: 'trigger' }).catch(() => {});
+    // (then the works it downloaded into are tied to their catalog works)
+    if ((p.ok || p.covers) && db.libraries[j.libraryId]) {
+      require('../scanner').scanLibrary(j.libraryId, { mode: 'quick', reason: 'trigger' })
+        .then(() => { const n = tieDownloaded(j); if (n) console.log(`[downloads] "${j.name}": ${n} library work(s) matched with the catalog works downloaded into them`); })
+        .catch(e => { if (e && e.code !== 'notFound') console.error('[downloads] after the scan:', e.message); });
+    }
     console.log(`[downloads] "${j.name}" ${p.status}: ${summary}`);
   }
   clearTimeout(pumpTimer);

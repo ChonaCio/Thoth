@@ -2745,7 +2745,7 @@
     html += '<p class="muted small">' + esc(t('cat.testRequests', { count: x.requests })) + '</p>';
     if (pick) {
       var listed = pick.listed || [], sel = pick.urls || [];
-      html += '<fieldset class="wz-pick"><legend>' + esc(t('cat.testPick')) + '</legend><p class="muted small">' + esc(t('cat.testPickHelp')) + '</p>' +
+      html += '<fieldset class="wz-testpick"><legend>' + esc(t('cat.testPick')) + '</legend><p class="muted small">' + esc(t('cat.testPickHelp')) + '</p>' +
         (listed.length ? '<div class="wz-pick__list">' + listed.map(function (w) {
           return '<label class="wz-pick__item"><input type="checkbox" class="wz-pick-cb" value="' + esc(w.url) + '"' + (sel.indexOf(w.url) !== -1 ? ' checked' : '') + '> <span>' + esc(w.title || w.sid || w.url) + '</span></label>';
         }).join('') + '</div>' : '') +
@@ -2854,7 +2854,7 @@
   var WZ_SEL = {
     item: { page: 'list', kind: 'repeat' }, link: { page: 'list', kind: 'rel', rel: 'item', attr: 'href' }, title: { page: 'list', kind: 'rel', rel: 'item' }, cover: { page: 'list', kind: 'rel', rel: 'item', attr: 'src' },
     workTitle: { page: 'work', kind: 'single' }, workCover: { page: 'work', kind: 'single', attr: 'src' }, summary: { page: 'work', kind: 'single' }, genres: { page: 'work', kind: 'multi' },
-    authors: { page: 'work', kind: 'multi' }, altTitles: { page: 'work', kind: 'single' }, status: { page: 'work', kind: 'single' },
+    authors: { page: 'work', kind: 'multi' }, altTitles: { page: 'work', kind: 'single', every: true }, status: { page: 'work', kind: 'single' },
     tags: { page: 'work', kind: 'multi' }, type: { page: 'work', kind: 'single' }, year: { page: 'work', kind: 'single' },
     chapter: { page: 'work', kind: 'repeat' }, chapterLink: { page: 'work', kind: 'rel', rel: 'chapter', attr: 'href' }, chapterTitle: { page: 'work', kind: 'rel', rel: 'chapter' }, chapterDate: { page: 'work', kind: 'rel', rel: 'chapter' }
   };
@@ -3649,6 +3649,30 @@
       return parts.join(' ');
     };
     var all = function (root, s) { try { return root.querySelectorAll(s); } catch (e) { return []; } };
+    // A selector that matches this element and no other on the page: its classes and boxes when they're enough,
+    // else its place in each box (:nth-child) from it up. null: none found
+    var nthStep = function (n) { var k = n.parentElement ? Array.prototype.indexOf.call(n.parentElement.children, n) + 1 : 1; return stepOf(n) + ':nth-child(' + k + ')'; };
+    var uniqueOf = function (node) {
+      var only = function (x) { try { return all(document, x).length === 1 && document.querySelector(x) === node; } catch (e) { return false; } };
+      var s = pathSelector(node, null, only);
+      if (only(s)) return s;
+      var parts = [];
+      for (var cur = node, i = 0; cur && cur.parentElement && !/^(HTML|BODY)$/.test(cur.tagName) && i < 10; cur = cur.parentElement, i++) {
+        parts.unshift(nthStep(cur));
+        if (only(parts.join(' > '))) return parts.join(' > ');
+      }
+      return null;
+    };
+    // What a link's address says about the page it leads to: "/genres/" (/genres/action), "/author/" (/author/x),
+    // "genre=" (?genre=action). Links of one list (genres) share it; the author or tag links next to them don't
+    var hrefSig = function (a) {
+      var u; try { u = new URL(a.getAttribute('href'), document.baseURI); } catch (e) { return ''; }
+      var q = /[?&]([a-zA-Z_][\w-]{1,30})=/.exec(u.search);
+      if (q) return q[1] + '=';
+      var segs = u.pathname.split('/').filter(Boolean);
+      for (var i = segs.length - 2; i >= 0; i--) if (!/^\d+$/.test(segs[i]) && /^[\w-]{2,40}$/.test(segs[i])) return '/' + segs[i] + '/';
+      return '';
+    };
     // "First match": an element by its characteristics, not its exact place — its tag, id, classes, a few
     // attributes and the box it sits in, each one on or off (the wizard toggles them); the first match is used
     var partsOf = function (tgt, inside) {
@@ -3752,15 +3776,41 @@
           r = { selector: rs + attr, matches: Array.prototype.map.call(all(document, parentSel), function (x) { return x.querySelector(rs); }).filter(Boolean) };
         }
       } else if (spec.kind === 'multi') {
-        var box = el.parentElement;
-        while (box && box.parentElement && box.querySelectorAll(stepOf(el)).length < 2 && !BLOCK.test(box.tagName.toLowerCase())) box = box.parentElement;
-        var boxSel = pathSelector(box, null, function (x) { try { return document.querySelector(x) === box; } catch (e) { return false; } });
-        var ms = boxSel + ' ' + stepOf(el);
+        // One item of a list (a genre, an author): the items of that list only — not the other rows' of the same
+        // box (an "info" box holding the genres, the tags and the authors one row each)
+        var it = (el.closest && el.closest('a[href]')) || el;
+        // (a box around a single link with the same text — <li><a>Action</a></li> — is that link)
+        if (it.tagName !== 'A' && it.querySelectorAll) { var inner = it.querySelectorAll('a[href]'); if (inner.length === 1 && inner[0].textContent.trim() === it.textContent.trim()) it = inner[0]; }
+        var plain = stepOf(it), item = plain, box = it.parentElement;
+        var sig = it.tagName === 'A' ? hrefSig(it) : '';
+        var bySig = function (list) { return Array.prototype.filter.call(list, function (x) { return (x.getAttribute('href') || '').indexOf(sig) !== -1; }); };
+        var count = function (c) { return sig ? bySig(all(c, plain)).length : all(c, plain).length; };
+        if (count(box) < 2 && sig) {
+          // (alone in its box: the list may wrap each item — <li><a>… — so the box around them is looked for; only
+          // links leading to the same kind of page as this one count, or that box could be the whole info box)
+          var up = box;
+          while (up && up.parentElement && up.tagName !== 'BODY' && count(up) < 2 && !BLOCK.test(up.tagName.toLowerCase())) up = up.parentElement;
+          if (up && count(up) < 2 && up.parentElement && !/^(BODY|HTML|MAIN)$/.test(up.parentElement.tagName) && count(up.parentElement) >= 2) up = up.parentElement;
+          if (up && up.tagName !== 'BODY') box = up;
+        }
+        // The box's selector: this box only (one that also matched the other rows would take their items), by its
+        // classes or id when it has them — a bigger box around it that has them too is taken if it brings no more
+        // items of this kind (rows come in another order on another work's page; a place, :nth-child, doesn't follow)
+        var stable = function (node) { var only = function (x) { try { return all(document, x).length === 1 && document.querySelector(x) === node; } catch (e) { return false; } }; var s = pathSelector(node, null, only); return only(s) ? s : null; };
+        var boxSel = null, boxEl = box;
+        for (var c = box, k = 0; !boxSel && c && k < 4 && !/^(BODY|HTML|MAIN)$/.test(c.tagName) && count(c) === count(box); c = c.parentElement, k++) { boxSel = stable(c); if (boxSel) boxEl = c; }
+        if (!boxSel) boxSel = uniqueOf(box) || pathSelector(box, null, function (x) { try { return document.querySelector(x) === box; } catch (e) { return false; } });
+        // (links: only those to this kind of page when the box holds others — the author next to the genres)
+        if (sig && bySig(all(boxEl, plain)).length < all(boxEl, plain).length) item = plain + '[href*="' + sig + '"]';
+        var ms = boxSel + ' ' + item;
         r = { selector: ms + attr, matches: all(document, ms) };
       } else {
         var tgt = spec.attr === 'src' ? (el.tagName === 'IMG' ? el : el.querySelector('img') || el) : el;
         var unique = function (x) { try { return document.querySelector(x) === tgt && all(document, x).length === 1; } catch (e) { return false; } };
         var ss = pathSelector(tgt, null, unique);
+        // (a setting read from every element it matches — the other titles — must match only this one: else the
+        // rows after it, authors and genres, would be read as titles too)
+        if (!unique(ss) && spec.every) ss = uniqueOf(tgt) || ss;
         if (!unique(ss)) ss = pathSelector(tgt, null, function (x) { try { return document.querySelector(x) === tgt; } catch (e) { return false; } });
         r = { selector: ss + attr, matches: [tgt] };
         // "First match": by its characteristics (every element that has them is marked; the first is used)

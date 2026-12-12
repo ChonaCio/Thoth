@@ -57,6 +57,9 @@ const EDITION_ORDER = ['colored', 'raw', 'uncensored', 'animated'];
 const MARKERS = [
   [/^(?:ai[\s_-]*animation|ai[\s_-]*cc|ai[\s_-]*anime|motion(?:[\s_-]*comics?)?|animated|animation|anime[\s_-]*version)$/i, 'animated'],
   [/^(?:(?:full|in|digital|fan(?:[\s_-]*made)?)?[\s_-]*(?:colou?r(?:ed)?|colou?ri[sz]ed)(?:[\s_-]*(?:version|edition|ver\.?))?)$/i, 'colored'],
+  // (other languages: "a color", "coloreado", "colorido", "en couleur", "koloriert", "farbig")
+  [/^(?:(?:a|en|em|full|in)[\s_-]+)?(?:colou?read[oa]|colorid[oa]|coloriz(?:ado|ada)|couleurs?|koloriert|farbig|farbversion)(?:[\s_-]*(?:version|edition|edici[oó]n|vers[aã]o|ver\.?))?$|^(?:a|em)[\s_-]+(?:color|cores)$/i, 'colored'],
+  [/^(?:フル)?カラー(?:版)?$|^(?:풀)?컬러(?:판)?$|^(?:全彩|彩色)(?:版)?$/, 'colored'],
   [/^(?:raws?|raw[\s_-]*(?:scans?|version|edition))$/i, 'raw'],
   [/^(?:uncensored|uncen(?:sored)?)(?:[\s_-]*(?:version|edition|ver\.?))?$/i, 'uncensored'],
   [/^(?:regular|normal|original(?:[\s_-]*version)?|base)$/i, 'base']
@@ -122,7 +125,8 @@ function parseTitle(raw, { sourceNames = [], bare = true, noise = true, remove =
   // Bracketed parts: versions and noise go, anything else stays ("(2019)", "(Novel)" is noise)
   for (let i = 0; i < 6; i++) {
     const before = t;
-    t = t.replace(/\s*[\[(]\s*([^\])[(]{1,40}?)\s*[\])]/g, (whole, inner) => {
+    // (full-width and East Asian brackets too: "【Colored】", "（Raw）", "「Uncensored」")
+    t = t.replace(/\s*[\[(【（「〔『]\s*([^\])】）」〕』[(【（「〔『]{1,40}?)\s*[\])】）」〕』]/g, (whole, inner) => {
       const parts = inner.split(/\s*[,/+&]\s*|\s+-\s+/).map(partKinds);
       if (parts.every(Boolean)) { [].concat(...parts).forEach(k => { if (k !== 'noise' && k !== 'base') editions.add(k); }); return ' '; }
       return whole;
@@ -234,4 +238,24 @@ function goodTitle(candidates) {
   return '';
 }
 
-module.exports = { isNotTitle, titleFromUrl, goodTitle, englishScore, isEnglishTag, taggedEnglish, preferEnglish, looksEnglish, splitTitles, parseTitle, EDITION_ORDER };
+// A genre or tag that names a version: "Colored", "Full Color", "Full Colored", "Coloured", "Uncensored", "Raw" →
+// 'colored' | 'uncensored' | 'raw'; else null. (Not the animated words: a site's "Animation" genre is about anime.)
+function tagEdition(tag) {
+  const e = markerOf(String(tag || '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim());
+  return e === 'colored' || e === 'uncensored' || e === 'raw' ? e : null;
+}
+
+// A catalog work's versions, found automatically: what its title says ("Work (Colored)", "Work - Full Colored"; given
+// as titleEditions), its page's address ("/manga/work-colored/") and its genres, tags or categories ("Colored",
+// "Full Color", "Uncensored" among the others). A color tag on a manhwa, manhua, webtoon or comic says nothing:
+// those are in color anyway. → ['colored', …] (EDITION_ORDER)
+function workEditions(titleEditions, { url = '', terms = [], type = '' } = {}) {
+  const eds = new Set(titleEditions || []);
+  const slug = titleFromUrl(url || '');
+  if (slug) for (const e of parseTitle(slug).editions) eds.add(e);
+  const inColor = /manhwa|manhua|webtoon|webcomic|comic|novel/i.test(String(type || ''));
+  for (const t of terms || []) { const e = tagEdition(t); if (e && !(e === 'colored' && inColor)) eds.add(e); }
+  return EDITION_ORDER.filter(e => eds.has(e));
+}
+
+module.exports = { isNotTitle, titleFromUrl, goodTitle, englishScore, isEnglishTag, taggedEnglish, preferEnglish, looksEnglish, splitTitles, parseTitle, tagEdition, workEditions, EDITION_ORDER };

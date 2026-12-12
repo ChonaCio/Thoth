@@ -48,6 +48,38 @@ function pick(doc, spec, base, all = false, clean = null) {
 // and other titles (schema.org alternateName, a row labeled "Alternative", "Also known as", "Other names"…).
 // Fills only what the adapter didn't find.
 const ALT_LABEL = /^\s*(?:alternative(?: titles?| names?)?|alt(?:ernate)?\.? ?(?:titles?|names?)|other names?|also known as|aka|associated names?|synonyms?|nombres? alternativos?|t[ií]tulos? alternativos?|autres? (?:titres?|noms?)|alternativtitel|t[ií]tulos? alternativos?)\s*:?\s*/i;
+// The label of another row ("Author:", "Genres:"…) where a row's text runs on into the next one's
+const NEXT_LABEL = /\s(?:genres?|genre\(s\)|tags?|categor(?:y|ies)|authors?|author\(s\)|artists?|artist\(s\)|illustrators?|status|type|released?|release date|year|publishers?|serialization|rating|views|updated|g[ée]neros?|etiquetas|autor(?:es|en)?|artistas?|estado|tipo|a[ñn]o|auteurs?|artistes?|statut|ann[ée]e|zeichner|jahr|typ)\s*[:：]/i;
+const LABEL_TAG = /^(?:dt|th|b|strong|h[1-6]|span|label)$/;
+// A value that is a row's label, not a name ("Genres", "Author(s):", "Status")
+const LABEL_ONLY = /^(?:genres?|genre\(s\)|tags?|categor(?:y|ies)|authors?|author\(s\)|artists?|artist\(s\)|status|type|released?|year|alternative(?: titles?| names?)?|other names?|g[ée]neros?|autor(?:es)?|estado|tipo|updating|n\/?a|unknown|-+)\s*[:：]?$/i;
+// Fields read from the wrong rows (a selector or a guessed row that took more than its own): a name that is both an
+// author and a genre or tag stays where it belongs (a known genre → the genres; else → the authors); other titles
+// that are a genre, tag, author or a label are dropped. → the work, tidied
+function untangle(work) {
+  if (!work) return work;
+  const terms = require('../metadata/terms');
+  const key = s => terms.keyOf(s);
+  const arr = v => (Array.isArray(v) ? v.filter(x => x != null && String(x).trim() !== '') : null);
+  const genres = arr(work.genres), tags = arr(work.tags), authors = arr(work.authors), alt = arr(work.altTitles);
+  // (keys ignore what isn't a Latin letter or digit: names in other scripts have none, and aren't compared)
+  if (authors) {
+    const termKeys = new Set((genres || []).concat(tags || []).map(key).filter(Boolean));
+    const both = new Set(authors.map(key).filter(k => k && termKeys.has(k)));
+    const known = a => terms.isKnown(a);
+    work.authors = authors.filter(a => !LABEL_ONLY.test(String(a).trim()) && !(both.has(key(a)) && known(a)));
+    const keep = new Set(work.authors.map(key));
+    if (genres) work.genres = genres.filter(g => !(both.has(key(g)) && keep.has(key(g))));
+    if (tags) work.tags = tags.filter(g => !(both.has(key(g)) && keep.has(key(g))));
+  }
+  if (work.genres) work.genres = work.genres.filter(g => !LABEL_ONLY.test(String(g).trim()));
+  if (work.tags) work.tags = work.tags.filter(g => !LABEL_ONLY.test(String(g).trim()));
+  if (alt) {
+    const other = new Set([].concat(work.genres || [], work.tags || [], work.authors || []).map(key).filter(Boolean));
+    work.altTitles = alt.filter(t => !LABEL_ONLY.test(String(t).trim()) && !other.has(key(t)));
+  }
+  return work;
+}
 function enrich(doc, work, base) {
   const meta = p => (doc.first(`meta[property="${p}"]`) || doc.first(`meta[name="${p}"]`) || { attr: () => null }).attr('content');
   let ld = [];
@@ -62,9 +94,25 @@ function enrich(doc, work, base) {
   if (!work.altTitles || !work.altTitles.length) {
     let alt = [].concat(book.alternateName || book.alternativeHeadline || []);
     if (!alt.length) {
-      // A labeled row: "<b>Alternative:</b> A, B" or "<dt>Other names</dt><dd>A; B</dd>"
-      const row = doc.select('li, tr, p, div.info-item, .post-content_item, dl, .imptdt, span.alt, div').find(el => el.el.children.length < 12 && ALT_LABEL.test(el.text()) && el.text().length < 600);
-      if (row) alt = altOf(row.text().replace(ALT_LABEL, ''), work);
+      // A labeled row: "<b>Alternative:</b> A, B" or "<dt>Other names</dt><dd>A; B</dd>". The innermost one (a box
+      // around several rows starts with the same label: its text runs on into the authors, genres…), and only up to
+      // the next row's label
+      const rowish = new Set(doc.select('li, tr, div.info-item, .post-content_item, dl, .imptdt, span.alt').map(el => el.el));
+      const rows = doc.select('li, tr, p, dt, th, td, dl, div, span, b, strong, h4, h5')
+        .filter(el => el.el.children.length < 12 && el.text().length < 600 && ALT_LABEL.test(el.text()))
+        .map(el => {
+          const text = el.text(), label = ALT_LABEL.exec(text)[0];
+          let rest = text.slice(label.length);
+          // (the label alone: the value is the next element — <dt>…</dt><dd>…</dd>, <th>…</th><td>…</td>)
+          // (a label's own element only — a whole row with nothing after its label is an empty row, not the next one's)
+          if (!rest.trim()) { const nx = LABEL_TAG.test(el.el.tag) || /head|label|title|name|key/i.test(el.attr('class') || '') ? el.next() : null; rest = nx && nx.text().length < 600 && (' ' + nx.text()).search(NEXT_LABEL) !== 0 ? nx.text() : ''; }
+          // (a label with no colon only in a row — "Alternative universe…" in a paragraph or a tag is not one)
+          else if (!/[:：]\s*$/.test(label) && !rowish.has(el.el)) rest = '';
+          return { rest: rest.split(NEXT_LABEL)[0].trim(), len: text.length };
+        })
+        .filter(x => x.rest)
+        .sort((a, b) => a.len - b.len);
+      if (rows.length) alt = altOf(rows[0].rest, work);
     }
     work.altTitles = list(alt).filter(t => t !== work.title).slice(0, 30);
   }
@@ -449,7 +497,8 @@ const mangareader = {
     const res = await get(stub.url);
     const doc = parse(res.text);
     const info = label => {
-      const row = doc.select('.imptdt, .tsinfo .imptdt, .infotable tr, .fmed').find(r => new RegExp(label, 'i').test(r.text()));
+      // (the row that starts with the label: "Serialization: Typeface" is not the Type row)
+      const row = doc.select('.imptdt, .tsinfo .imptdt, .infotable tr, .fmed').find(r => new RegExp('^\\s*' + label, 'i').test(r.text()));
       if (!row) return '';
       return (row.first('i') || row.first('a') || row.first('td:last-child') || row.first('span') || row).text().replace(new RegExp('^' + label + '\\s*:?', 'i'), '').trim();
     };
@@ -795,5 +844,7 @@ async function withComplete(ctx, work, doc, res) {
 }
 
 const ADAPTERS = { mangadex, webtoons, manta, madara, mangareader, custom };
+// (every reader's work tidied the same way: genres, tags, authors and other titles each holding their own)
+for (const a of Object.values(ADAPTERS)) { const read = a.fetchWork; a.fetchWork = async function (ctx, stub) { return untangle(await read.call(this, ctx, stub)); }; }
 const TYPES = Object.keys(ADAPTERS);
-module.exports = { ADAPTERS, TYPES, pick, chapterNum, STATUS, applyActions, enrich, cleanValue, expandListing };
+module.exports = { ADAPTERS, TYPES, pick, chapterNum, STATUS, applyActions, enrich, cleanValue, expandListing, untangle };

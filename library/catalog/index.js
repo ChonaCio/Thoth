@@ -10,9 +10,9 @@ const { fork, spawn } = require('child_process');
 const store = require('../db');
 const cstore = require('./store');
 const tasks = require('../tasks');
-const { preferEnglish, parseTitle, EDITION_ORDER, isNotTitle, goodTitle, titleFromUrl } = require('../titles');
+const { preferEnglish, parseTitle, EDITION_ORDER, isNotTitle, goodTitle, titleFromUrl, workEditions } = require('../titles');
 const { chapterTitle } = require('../naming');
-const { ADAPTERS, TYPES } = require('./adapters');
+const { ADAPTERS, TYPES, untangle } = require('./adapters');
 const { publicUrl, UA } = require('./fetcher');
 const { normTitle, fromUrl } = require('../metadata/providers');
 const terms = require('../metadata/terms');
@@ -617,6 +617,9 @@ function fileStamp(id) {
   if (c && c.mtime !== mtime && c.mtime && Date.now() - c.at < reloadMs() && liveCrawl(id)) return { mtime: c.mtime, size: c.size, held: true };
   return { mtime, size, st };
 }
+// A site's work's version, found automatically (titles.js workEditions: its title, its address, its genres and tags)
+// w: the stored work; p: parseTitle of its title → ['colored', …]
+const detectedEditions = (w, p) => workEditions(p.editions, { url: w.url, terms: [].concat(w.genres || [], w.tags || []), type: w.type || w.typeFromTitle });
 function sourceWorks(id) {
   const stamp = fileStamp(id), st = stamp.st, mtime = stamp.mtime;
   const c = loaded.get(id);
@@ -631,6 +634,8 @@ function sourceWorks(id) {
     // (text a site sent already garbled — "CafÃ©" — repaired)
     for (const k of ['title', 'rawTitle', 'summary']) if (typeof w[k] === 'string') w[k] = fixMojibake(w[k]);
     for (const k of ['altTitles', 'rawAltTitles', 'authors', 'genres']) if (Array.isArray(w[k])) w[k] = fixDeep(w[k]);
+    // (works read before the readers kept each list to its own: an author that is a genre, a genre as a title… tidied)
+    untangle(w);
     const remove = db.catalogSettings.titleRemove || [];
     // A "title" a crawl read that is a label the site shows next to the work ("On going", "Completed", "New"): shown
     // with another of its titles, or one from its address, at once (no crawl needed); "Fix wrong titles" reads
@@ -648,7 +653,8 @@ function sourceWorks(id) {
     // is the type when the site gave none)
     const key = id + ':' + w.sid, set = (db.catalogSettings.editions || {})[key];
     if (!w.type && p.kind) w.typeFromTitle = p.kind;
-    return Object.assign(w, { key, sourceId: id, rawTitle: w.rawTitle || w.title, title: p.title, editions: Array.isArray(set) ? set : p.editions, titleEditions: p.editions, editionSet: Array.isArray(set),
+    const found = detectedEditions(w, p);
+    return Object.assign(w, { key, sourceId: id, rawTitle: w.rawTitle || w.title, title: p.title, editions: Array.isArray(set) ? set : found, titleEditions: found, editionSet: Array.isArray(set),
       rawAltTitles: w.rawAltTitles || w.altTitles || [], altTitles: alt });
   });
   loaded.set(id, { mtime, size: stamp.size, at: Date.now(), list, byKey: null });
@@ -763,9 +769,11 @@ let libIndexMemo = { ver: null, idx: null };
 function libraryIndex() {
   const ver = store.generation();
   if (libIndexMemo.ver === ver) return libIndexMemo.idx;
-  const byTitle = new Map(), byLink = new Map(), bySite = new Map();
+  const byTitle = new Map(), byMain = new Map(), byLink = new Map(), bySite = new Map();
   const unmatched = new Map(); // a site's work key → the library works said not to be it (catalogUnmatched)
   const manual = new Map(); // a site's work key → the library work it was matched with by hand (catalogMatched)
+  const tied = new Set(); // library works matched with catalog works by hand or by a download (catalogMatched)
+  const novel = new Map(); // a library work → true (a novel) / false (a comic) when its type says
   // sig: a fingerprint of everything here and of the works' titles as shown — the same after a save that changed
   // nothing the catalog shows (a work's summary, a rating), so the catalog's matches and answers are kept
   const h = crypto.createHash('sha1');
@@ -773,13 +781,17 @@ function libraryIndex() {
     if (s.hidden) continue;
     for (const k of s.catalogUnmatched || []) { if (!unmatched.has(k)) unmatched.set(k, new Set()); unmatched.get(k).add(s.id); }
     for (const k of s.catalogMatched || []) manual.set(k, s.id);
+    if ((s.catalogMatched || []).length) tied.add(s.id);
     const k = seriesKeysOf(s);
     h.update(k.sig);
-    for (const t of k.titles) if (!byTitle.has(t)) { byTitle.set(t, s.id); h.update('t' + t + '\0'); }
+    if (k.novel != null) novel.set(s.id, k.novel);
+    // (every library work with that title, in order: one may not take it — see libraryMatch)
+    for (const t of k.titles) { if (!byTitle.has(t)) { byTitle.set(t, []); h.update('t' + t + '\0'); } byTitle.get(t).push(s.id); }
+    for (const t of k.main) { if (!byMain.has(t)) byMain.set(t, []); byMain.get(t).push(s.id); }
     for (const [u, x] of k.links) { byLink.set(u, s.id); if (x) bySite.set(x, s.id); }
     for (const x of k.matches) bySite.set(x, s.id);
   }
-  libIndexMemo = { ver, idx: { byTitle, byLink, bySite, unmatched, manual, sig: h.digest('hex').slice(0, 16) } };
+  libIndexMemo = { ver, idx: { byTitle, byMain, byLink, bySite, unmatched, manual, tied, novel, sig: h.digest('hex').slice(0, 16) } };
   return libIndexMemo.idx;
 }
 // A library work's part of the index, kept while its metadata is the same object (store.seriesMeta is memoized
@@ -789,11 +801,14 @@ function seriesKeysOf(s) {
   const m = store.seriesMeta(s), matches = (s.provider && s.provider.matches) || [];
   let k = seriesKeys.get(m);
   if (!k || k.matchList !== matches || k.unmatched !== s.catalogUnmatched || k.manual !== s.catalogMatched || k.name !== s.name) {
-    const titles = [...new Set([m.title, s.name].concat(m.altTitles || []).map(t => normTitle(t)).filter(t => t && t.length > 1))];
+    const norm = list => [...new Set(list.map(t => normTitle(t)).filter(t => t && t.length > 1))];
+    const titles = norm([m.title, s.name].concat(m.altTitles || []));
+    const main = norm([m.title, s.name]); // (its own title and its folder's name, not the other titles)
     const links = (m.links || []).map(u => { const x = fromUrl(u); return [String(u).replace(/\/+$/, '').toLowerCase(), x ? x.provider + ':' + x.id : null]; });
     const ids = matches.map(x => x.provider + ':' + x.id);
-    k = { titles, links, matches: ids, matchList: matches, unmatched: s.catalogUnmatched, manual: s.catalogMatched, name: s.name,
-      sig: [s.id, m.title, (s.catalogUnmatched || []).join(','), (s.catalogMatched || []).join(','), links.map(l => l[0]).join(' '), ids.join(' ')].join('\0') + '\n' };
+    const novel = kindIsNovel(m.type);
+    k = { titles, main, novel, links, matches: ids, matchList: matches, unmatched: s.catalogUnmatched, manual: s.catalogMatched, name: s.name,
+      sig: [s.id, m.title, m.type || '', (s.catalogUnmatched || []).join(','), (s.catalogMatched || []).join(','), links.map(l => l[0]).join(' '), ids.join(' ')].join('\0') + '\n' };
     seriesKeys.set(m, k);
   }
   return k;
@@ -805,7 +820,7 @@ function matchKeysOf(w) {
   if (!k) {
     const u = fromUrl(w.url || '');
     k = { ids: siteIds(w).concat(u ? [u.provider + ':' + u.id] : []), link: String(w.url || '').replace(/\/+$/, '').toLowerCase(),
-      titles: [w.title].concat(w.altTitles || []).map(t => normTitle(t)).filter(Boolean) };
+      titles: [w.title].concat(w.altTitles || []).map(t => normTitle(t)).filter(Boolean), novel: kindIsNovel(w.type || w.typeFromTitle) };
     matchKeys.set(w, k);
   }
   return k;
@@ -823,9 +838,18 @@ function libraryMatch(w) {
   for (const x of k.ids) { const id = okId(idx.bySite.get(x)); if (id) return { seriesId: id, by: 'link' }; }
   const byLink = k.link && okId(idx.byLink.get(k.link));
   if (byLink) return { seriesId: byLink, by: 'link' };
-  for (const t of k.titles) { const id = okId(idx.byTitle.get(t)); if (id) return { seriesId: id, by: 'title' }; }
+  // By title: never a novel with a comic of the same name. A library work tied to its catalog work (matched by hand,
+  // or downloaded from it) takes another site's work by the same main title only — not through one of the many other
+  // titles either side has (the metadata sites' translations and old names), which other works share
+  const sameKind = id => { const a = idx.novel.get(id); return a == null || k.novel == null || a === k.novel; };
+  const first = (ids, ok) => (ids || []).map(okId).find(id => id && sameKind(id) && ok(id)) || null;
+  const main = first(idx.byMain.get(k.titles[0]), () => true);
+  if (main) return { seriesId: main, by: 'title' };
+  for (const t of k.titles) { const id = first(idx.byTitle.get(t), x => !idx.tied.has(x)); if (id) return { seriesId: id, by: 'title' }; }
   return null;
 }
+// What a work's type says: a novel (true), a comic (false), or nothing (null)
+const kindIsNovel = type => (!type ? null : /novel/i.test(String(type)));
 // The sites' entries matched with these library works by a link or by hand (not by title): seriesId → [entry key].
 // Merging works by hand (File management → Merge) hands them to the kept work, so its matches and downloads carry on.
 function entriesMatchedTo(ids) {

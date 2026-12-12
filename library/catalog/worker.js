@@ -69,7 +69,8 @@ function withSitemapChapters(list, fromSitemaps) {
 const accessOf = src => Object.assign({ mode: 'auto', home: src.siteUrl || src.baseUrl || '' }, src.access || {});
 let current = null;
 const FIELDS = ['title', 'altTitles', 'cover', 'summary', 'authors', 'genres', 'tags', 'status', 'type', 'year', 'url', 'languages', 'links'];
-const filled = v => v != null && v !== '' && !(Array.isArray(v) && !v.length) && v !== 'unknown';
+const LIST_FIELDS = ['altTitles', 'authors', 'genres', 'tags'];
+const filled = v =>v != null && v !== '' && !(Array.isArray(v) && !v.length) && v !== 'unknown';
 const errText = e => (e && e.code ? `${e.code}: ` : '') + (e && e.message || String(e));
 
 // The settings Detect finds are what a crawl uses for sources set up automatically (only a name and an
@@ -251,6 +252,8 @@ async function crawl(msg, send) {
         const best = preferEnglish([full.title].concat(full.altTitles || []));
         if (best && best !== full.title) { full.altTitles = [full.title].concat((full.altTitles || []).filter(t => t !== best)); full.title = best; }
         for (const f of FIELDS) if (filled(full[f])) w[f] = full[f];
+        // (lists as the page has them now, empty ones too: what an earlier reading took from the wrong rows goes)
+        for (const f of LIST_FIELDS) if (Array.isArray(full[f]) && !full[f].length && filled(w[f])) w[f] = [];
         if (full.chapters) {
           // Updating: what the site shows now + what was stored (an incremental read stops at known chapters)
           const byId = new Map(((incremental && old && old.chapters) || []).map(c => [String(c.id), c]));

@@ -619,6 +619,10 @@ sites added as **sources**, with its metadata and chapter list.
   site's link). Ideally there is one: when several catalog works are matched with it (often the same work on
   different sites, not merged yet), a notice says so with **Show them in the catalog**, which opens the catalog
   showing only those works (`#catalog?only=key1,key2`; *Show all* goes back), ready to select and merge.
+  A work **downloaded from the catalog** is matched with that catalog work as if by hand once its chapters are in
+  the library. After that, another site's work is matched with it by title only when its main title is the
+  library work's title: an alternative title one of them shares, or a title the metadata sites add, isn't enough.
+  A novel and a comic of the same name are never matched by title.
   **Not this work** (on either page) removes a wrong match: that catalog work's sites are never
   matched with that library work again (the next way of matching is tried instead), so the catalog, its missing
   chapters and downloads no longer treat them as the same work. The library work's page lists them as *Not
@@ -762,8 +766,10 @@ sites added as **sources**, with its metadata and chapter list.
   Every selector can be typed or **picked in a preview of the site**, like the browser's "select an element" tool:
   press *Pick* next to a setting, hover the page (the element under the pointer is outlined) and click it — the
   wizard writes a selector the crawler understands, outlines everything it matches and shows a sample (for a work
-  in the list it finds the repeating block; link, title and cover are found inside it; genres and authors match
-  all their siblings). When the rows are links themselves (`<a class="chapter">Chapter 3 <span>date</span></a>`
+  in the list it finds the repeating block; link, title and cover are found inside it; genres, tags and authors
+  match the others of **their own row only** — when links of several kinds share a box, only those leading to the
+  same kind of page, e.g. `div.info a[href*="/genres/"]`, so the authors and tags next to the genres aren't taken
+  as genres). When the rows are links themselves (`<a class="chapter">Chapter 3 <span>date</span></a>`
   one after another), the link is taken as the row, and the row is its own chapter link. *Navigate* mode follows
   the site's links instead. The page is fetched by the server (with
   the crawler's politeness rules) and shown **with the site's images, styles and fonts**, which your browser loads
@@ -926,7 +932,15 @@ sites added as **sources**, with its metadata and chapter list.
   of work and words like `Version`/`Edition` around the marker: `(Official Colored)`, `- Official Colored`,
   `(Colored Edition)`, `(Official English Raw)`, `(Full Color Official Translation)`, `(Colorized)`, `(In Color)`;
   `(Official Manhwa)`, `[Official Webtoon]`, `(Official Light Novel)` are noise, and when the site gives no type the
-  kind named becomes the work's type.
+  kind named becomes the work's type. Full-width and East Asian brackets count (`【Colored】`, `（カラー）`), and so do
+  other languages' words for colored (`Coloreado`, `Colorido`, `En couleur`, `Koloriert`, `カラー`, `컬러`, `彩色`).
+  Besides the title, a work's version is also found in **its genres, tags or categories** — `Colored`, `Full Color`,
+  `Full Colored`, `Uncensored`, `Raw` among the others — and **its page's address** (`/manga/work-colored/`). A
+  color tag on a manhwa, manhua, webtoon or comic says nothing (those are in color anyway).
+- **Each field its own.** A name read both as an author and as a genre or tag stays where it belongs (a known
+  genre stays a genre, anything else an author), and other titles that are a genre, tag, author or a row's label
+  ("Genres:") are dropped — for works already read too. A guessed "Alternative:" row is read up to the next row's
+  label. When a work is read again, its genres, tags, authors and other titles are replaced by what the page has now.
 - **Change a version by hand.** When a title says the wrong version (a work found *Regular* that is colored), an
   administrator opens the work and uses **Change version** (on the page, or on a site's tab of a merged work):
   *From the title* or the versions ticked (none = Regular), for **one site's entry** or all sites of that version.

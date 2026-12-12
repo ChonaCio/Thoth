@@ -116,4 +116,7 @@ function unifyGenresTags(genreLists, tagLists) {
   return { genres, tags: unify(...tagLists).filter(t => !g.has(keyOf(t))) };
 }
 
-module.exports = { canonical, unify, unifyGenresTags, keyOf, SYNONYMS };
+// A genre/tag this file knows (any of its spellings): "Action", "sci fi", "Yaoi"
+const isKnown = name => BY_KEY.has(keyOf(String(name == null ? '' : name)));
+
+module.exports = { canonical, unify, unifyGenresTags, keyOf, isKnown, SYNONYMS };

@@ -187,6 +187,42 @@ const site = http.createServer((req, res) => {
   check(fields.genres.join('|') === 'Adventure|Action' && fields.tags.join('|') === 'Regression|System', 'counts removed; only the element\'s own text', fields.genres.join('|') + ' / ' + fields.tags.join('|'));
   check(fields.type === 'Manhwa' && fields.status === 'ongoing' && fields.year === 2019, 'type, status and year (labels removed)', [fields.type, fields.status, fields.year].join(' '));
 
+  console.log('Each field its own (no mixing)');
+  // The other titles guessed from a labeled row: an info box whose text starts with that row isn't it
+  const boxed = { title: 'Sky Tower' };
+  adapters.enrich(parse(`<html><body><div class="info"><div class="row"><b>Alternative:</b> Torre del Cielo; 天空の塔</div><div class="row"><b>Author:</b> <a href="/author/kim">Kim Lee</a></div>
+    <div class="row"><b>Genres:</b> <a href="/genres/action">Action</a>, <a href="/genres/drama">Drama</a></div></div></body></html>`), boxed, BASE);
+  check(boxed.altTitles.join('|') === 'Torre del Cielo|天空の塔', 'other titles from their own row only (not the authors and genres after it)', boxed.altTitles.join('|'));
+  const runOn = { title: 'Sky Tower' };
+  adapters.enrich(parse(`<html><body><p>Alternative: Torre del Cielo<br>Author: Kim Lee<br>Genres: Action, Drama</p></body></html>`), runOn, BASE);
+  check(runOn.altTitles.join('|') === 'Torre del Cielo', 'a row running on into the next ones: cut at the next label', runOn.altTitles.join('|'));
+  const dl = { title: 'Sky Tower' };
+  adapters.enrich(parse(`<html><body><dl><dt>Other names</dt><dd>Torre del Cielo</dd><dt>Author</dt><dd>Kim Lee</dd></dl></body></html>`), dl, BASE);
+  check(dl.altTitles.join('|') === 'Torre del Cielo', 'a label and its value side by side (<dt>/<dd>)', dl.altTitles.join('|'));
+  const empty = { title: 'Sky Tower' };
+  adapters.enrich(parse(`<html><body><div class="post-content_item"><div class="summary-heading"><h5>Alternative</h5></div><div class="summary-content"></div></div>
+    <div class="post-content_item"><div class="summary-heading"><h5>Author(s)</h5></div><div class="summary-content">Kim Lee</div></div><p>Alternative universe stories, every week.</p></body></html>`), empty, BASE);
+  check(!empty.altTitles.length, 'an empty "Alternative" row is empty (not the next row; not a sentence that starts with the word)', empty.altTitles.join('|'));
+  // Lists a selector filled from the wrong rows: each name where it belongs
+  const mixed = adapters.untangle({ title: 'Sky Tower', authors: ['Kim Lee', 'Action', 'Drama', 'Author:'], genres: ['Action', 'Drama', 'Kim Lee'], tags: ['Kim Lee', 'Tower'],
+    altTitles: ['Torre del Cielo', 'Action', 'Kim Lee', 'Genres:', '天空の塔'] });
+  check(mixed.authors.join('|') === 'Kim Lee' && mixed.genres.join('|') === 'Action|Drama' && mixed.tags.join('|') === 'Tower' && mixed.altTitles.join('|') === 'Torre del Cielo|天空の塔',
+    'genres, authors and other titles each their own (a known genre stays a genre; a name stays an author; labels dropped)', JSON.stringify(mixed));
+  const cjk = adapters.untangle({ authors: ['金'], genres: ['액션', 'Action'], altTitles: ['天空の塔'] });
+  check(cjk.authors.join('|') === '金' && cjk.genres.join('|') === '액션|Action' && cjk.altTitles.join('|') === '天空の塔', 'names in other scripts are left alone', JSON.stringify(cjk));
+
+  console.log('Versions of a site\'s work');
+  const titles = require(path.join(APP, 'library/titles'));
+  const eds = ['Sky Tower (Colored)', 'Sky Tower【Colored】', 'Sky Tower（カラー）', 'Sky Tower (Coloreado)', 'Sky Tower - En Couleur', 'Sky Tower「Raw」', 'The Color of Love', 'Colorful Days']
+    .map(x => titles.parseTitle(x).editions.join('+') || '-');
+  check(eds.join(',') === 'colored,colored,colored,colored,colored,raw,-,-', 'versions in titles: full-width brackets, other languages (a title about color is no version)', eds.join(','));
+  const tagEds = ['Colored', 'Full Color', 'Full Colored', 'Full-Colour', 'Uncensored', 'Raw', 'Animation', 'Colorful', 'Action'].map(x => titles.tagEdition(x) || '-');
+  check(tagEds.join(',') === 'colored,colored,colored,colored,uncensored,raw,-,-,-', 'versions in genres and tags', tagEds.join(','));
+  const we = (url, terms, type) => titles.workEditions([], { url, terms, type }).join('+') || '-';
+  const fromWork = [we(BASE + '/manga/sky-tower-colored/', [], ''), we(BASE + '/manga/sky-tower/', ['Action', 'Full Colored', 'Drama'], 'Manga'),
+    we(BASE + '/manga/sky-tower/', ['Action', 'Full Color'], 'Manhwa'), we(BASE + '/manga/sky-tower/', ['Uncensored', 'Full Color'], 'Webtoon')];
+  check(fromWork.join(',') === 'colored,colored,-,uncensored', 'a work\'s version from its address and its tags among others (a color tag on a manhwa or webtoon is no version)', fromWork.join(','));
+
   console.log('Listings and templates');
   check(adapters.expandListing('/az/{letter}?page={page}').length === 27 && adapters.expandListing('/list/{manhwa|manhua}').join() === '/list/manhwa,/list/manhua', 'listing addresses per letter ({letter}: 0-9, a … z) and per named value ({a|b})');
   const listed = [];

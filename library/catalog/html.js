@@ -185,7 +185,9 @@ function wrap(doc) {
     first: sel => { const r = selectAll(el, sel)[0]; return r ? api(r) : null; },
     text: () => clean(textOf(el)).replace(/\n+/g, ' '),
     textBlock: () => clean(textOf(el)),
-    attr: name => (el.attrs && el.attrs[name] != null ? el.attrs[name] : null)
+    attr: name => (el.attrs && el.attrs[name] != null ? el.attrs[name] : null),
+    // The next element in the same box (a <dt>'s <dd>), or null
+    next: () => { const sib = el.parent ? elementChildren(el.parent) : []; const i = sib.indexOf(el); return i !== -1 && sib[i + 1] ? api(sib[i + 1]) : null; }
   });
   return api(doc);
 }

@@ -27,7 +27,9 @@ const WORKS = {
   a: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3, 4], premium: [3, 4] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] },
     'sky-ship': { title: 'Sky Ship', chapters: [1, 2], premium: [] }, // (its images fail while `outage` is on)
     'slow-sea': { title: 'Slow Sea', chapters: [1, 2], premium: [], pages: 6 } }, // (6 pages, each image answered after 1.2 s; held while `hold` is on)
-  b: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3], premium: [] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] } }
+  b: { 'moon-walk': { title: 'Moon Walk', chapters: [1, 2, 3], premium: [] }, 'star-road': { title: 'Star Road', chapters: [1], premium: [] } },
+  // Site C (crawled for one check, then removed): another work that lists "Moon Walk" among its other titles
+  c: { 'sun-walk': { title: 'Sun Walk', alt: 'Moon Walk; Walk of the Sun', chapters: [1], premium: [] } }
 };
 const COVER_PNG = png(100, 150, [240, 200, 10], 77);
 const site = http.createServer((req, res) => {
@@ -36,10 +38,10 @@ const site = http.createServer((req, res) => {
   const send = (status, body, type = 'text/html') => { res.writeHead(status, { 'Content-Type': type }); res.end(body); };
   if (u.pathname === '/robots.txt') return send(200, 'User-agent: *\nDisallow: /private/\n', 'text/plain');
   let m;
-  if ((m = /^\/(a|b)\/list$/.exec(u.pathname))) return send(200, Object.keys(WORKS[m[1]]).map(s => `<div class="w"><a href="/${m[1]}/w/${s}">${WORKS[m[1]][s].title}</a></div>`).join(''));
-  if ((m = /^\/(a|b)\/w\/([\w-]+)$/.exec(u.pathname)) && WORKS[m[1]][m[2]]) {
+  if ((m = /^\/(a|b|c)\/list$/.exec(u.pathname))) return send(200, Object.keys(WORKS[m[1]]).map(s => `<div class="w"><a href="/${m[1]}/w/${s}">${WORKS[m[1]][s].title}</a></div>`).join(''));
+  if ((m = /^\/(a|b|c)\/w\/([\w-]+)$/.exec(u.pathname)) && WORKS[m[1]][m[2]]) {
     const w = WORKS[m[1]][m[2]];
-    return send(200, `${w.cover ? `<meta property="og:image" content="${SITE}/${m[1]}/cover/${m[2]}.png">` : ''}<h1>${w.title}</h1><div class="au"><a>Ana Author</a></div><ul>${w.chapters.slice().reverse().map(n => `<li class="c"><a href="/${m[1]}/w/${m[2]}/${n}">Chapter ${n}</a>${w.premium.includes(n) ? '<span class="coin">50</span>' : ''}</li>`).join('')}</ul>`);
+    return send(200, `${w.cover ? `<meta property="og:image" content="${SITE}/${m[1]}/cover/${m[2]}.png">` : ''}<h1>${w.title}</h1>${w.alt ? `<p class="alt">Alternative: ${w.alt}</p>` : ''}<div class="au"><a>Ana Author</a></div><ul>${w.chapters.slice().reverse().map(n => `<li class="c"><a href="/${m[1]}/w/${m[2]}/${n}">Chapter ${n}</a>${w.premium.includes(n) ? '<span class="coin">50</span>' : ''}</li>`).join('')}</ul>`);
   }
   // Chapter pages: three page images in a reader area (lazy-loaded: data-src)
   if ((m = /^\/(a|b)\/w\/([\w-]+)\/(\d+)$/.exec(u.pathname))) {
@@ -188,6 +190,19 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
   let seen = null;
   const lib = await until(async () => { const s = (await call('GET', `/api/series?library=${L}&q=moon`)).data; seen = s; const x = s && (s.items || []).find(y => /Moon Walk/.test(y.title || y.workTitle || '')); return x && x.booksCount === 3 && x; }, 20000).catch(() => null);
   ok(lib, 'the library is scanned afterwards: the work has 3 chapters' + (lib ? '' : ' — ' + JSON.stringify(seen && seen.items && seen.items.map(i => [i.title, i.booksCount]))));
+  // The library work downloaded into is that catalog work, both sites' entries; another work that only shares one of
+  // its other titles ("Moon Walk" among Sun Walk's) isn't taken for it
+  const moonId = lib && (lib.id || lib.seriesId);
+  const tiedNow = await until(async () => { const x = (await call('GET', `/api/catalog/in-library?series=${moonId}`)).data; return x && x.works.length && x.works.every(w => w.by === 'manual') && x; }, 15000).catch(() => null);
+  ok(tiedNow && tiedNow.works.length === 1 && tiedNow.works[0].key === moon[0].key, `after the download the library work is matched with its catalog work as by hand (${JSON.stringify(tiedNow && tiedNow.works.map(w => [w.title, w.by]))})`);
+  {
+    const C = (await call('POST', '/api/catalog/sources', { name: 'Site C', type: 'custom', baseUrl: SITE + '/c', gapMs: 100, includeChapters: true, selectors: Object.assign({ listUrl: '/c/list' }, sel) })).data.source;
+    await call('POST', `/api/catalog/sources/${C.id}/crawl`, { mode: 'full' }); await crawled(C.id);
+    const sun = (await call('GET', '/api/catalog?q=sun%20walk')).data.items[0];
+    const withC = (await call('GET', `/api/catalog/in-library?series=${moonId}`)).data;
+    ok(sun && sun.altTitles.includes('Moon Walk') && !sun.inLibrary && withC.works.length === 1, `a work sharing only another title isn't matched with the downloaded work (${JSON.stringify(sun && sun.inLibrary)}; ${withC.works.map(w => w.title).join(', ')})`);
+    await call('DELETE', `/api/catalog/sources/${C.id}`);
+  }
 
   // ---- again: nothing new; retry ----
   hits.length = 0;
