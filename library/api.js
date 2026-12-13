@@ -14,6 +14,7 @@ const terms = require('./metadata/terms');
 const media = require('./media');
 const { cacheService } = require('./cache/client');
 const catalog = require('./catalog');
+const trace = require('./reqtrace'); // (steps of the request being answered: Processes → Requests)
 
 const { db } = store;
 const STATUSES = ['ongoing', 'ended', 'hiatus', 'abandoned', 'unknown'];
@@ -596,7 +597,7 @@ const sendCachedJson = (res, body, hit) => {
   const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Thoth-Cache': hit ? 'hit' : 'miss', Vary: 'Accept-Encoding' };
   const req = res.req;
   if (body.length > 16384 && req && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
-    const gz = zlib.gzipSync(body, { level: 4 });
+    const gz = trace.step('compress answer (gzip)', () => zlib.gzipSync(body, { level: 4 }), `${body.length} bytes`);
     res.writeHead(200, Object.assign(headers, { 'Content-Encoding': 'gzip', 'Content-Length': gz.length }));
     res.end(gz);
     return true;
@@ -616,7 +617,7 @@ async function handle(ctx) {
     if (hit) return sendCachedJson(res, hit, true);
     send = (status, data) => {
       if (status !== 200) return ctx.send(status, data);
-      const json = JSON.stringify(data);
+      const json = trace.step('encode answer (JSON)', () => JSON.stringify(data));
       if (ver === responseVersion(user)) worksCache.call('put', { key, ver, body: json }).catch(() => {}); // (not if something changed while it was built)
       return sendCachedJson(res, json, false);
     };
@@ -629,7 +630,7 @@ async function handle(ctx) {
       if (hit) return sendCachedJson(res, hit, true);
       send = (status, data) => {
         if (status !== 200) return ctx.send(status, data);
-        const json = JSON.stringify(data);
+        const json = trace.step('encode answer (JSON)', () => JSON.stringify(data));
         // (not if the data changed while it was built)
         let now = null; try { now = catalog.dataVersion(); } catch { /* not kept */ }
         if (now === ver) catalogCache.call('put', { key, ver, body: json, memMb }).catch(() => {});

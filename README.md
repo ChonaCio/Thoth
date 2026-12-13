@@ -218,6 +218,23 @@ deleting old logs. The running ones show their progress bar and time left, *Show
 live), *Stop* where it can be stopped (crawls, downloads, chapter compare, catalog covers read ahead), and the
 ones that ended lately their result.
 
+**Requests tab (Processes page).** Every request made to the server, by any user, newest first: when, who (or "not
+signed in"), the address, the answer, how long it took, when the answer began (first byte), how much was sent and
+how many steps it had. Filters: text in the address or user, user, API or app files, kind of answer (success,
+refused, server error, cut off…), at least a duration; newest or slowest first; *Live* (every 3 s); *Pause
+recording*, *Clear*. At the top: the average, 95% and slowest of what's kept, and how long the server was
+**blocked** (busy with one thing while every other request waited). Opening a request shows **its steps** as a
+timeline: what the server did for it — the API route, every library, catalog, download, metadata, file-job and
+sign-in function it called, each cache process it asked (*cache Works: get*), encoding and compressing the answer —
+nested, each with when it ran within the request, its time, its **own time** (without the steps inside it), and,
+when repeated, how many times and the slowest; *Where the time went* adds up the own times by step, largest first.
+**By route** totals every route since the start (ids in addresses as `:id`): requests, average, median, 95%,
+slowest (opens that request), total time and errors, sorted by total time — what costs the server most first —
+and, opened, which steps take its time (share, average per request, times per request). Kept in the server's
+memory only (the last 2000; `THOTH_REQUEST_LOG_SIZE`, 0 = off), forgotten on restart; nothing of a request's body
+is kept, and query values that may be secret (`password`, `token`, `apiKey`…) are shown as `•••`. Administrators
+only; the page's own requests aren't listed.
+
 **All processes (Processes page, first tile).** Every process Thoth is running right now in one table: the web
 server, its supervisor, each library scan worker, each cache, the catalog's helper process, each crawl, each
 download run and the file-jobs process, with what it's working on, its process ID, how long it's been running,

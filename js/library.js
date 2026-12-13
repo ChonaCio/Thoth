@@ -4852,6 +4852,7 @@
     return '<nav class="tabs files-tabs" aria-label="' + esc(t('nav.processes')) + '">' +
       tab('overview', '#processes', 'memory', t('proc.tabOverview')) +
       tab('tasks', '#processes/tasks', 'list', running ? t('proc.tabTasksN', { count: running }) : t('proc.tabTasks')) +
+      tab('requests', '#requests', 'lan', t('req.tab')) +
       tab('logs', '#logs', 'description', t('nav.logs')) + '</nav>';
   }
   var TASK_ICON = { scan: 'sync', metadata: 'dataset', files: 'folder_open', crawl: 'travel_explore', download: 'download', covers: 'collections', compare: 'menu_book', merge: 'travel_explore', upkeep: 'sync', other: 'memory' };
@@ -4993,6 +4994,240 @@
         // A log still being written: shown live
         var item = name && st.data && st.data.logs.filter(function (l) { return l.name === name; })[0];
         if (item && item.running) st.timer = Store.later(function () { if (location.hash === route.hash) logsPage.enter(route); }, 2000);
+      });
+    }
+  };
+
+  /* ================= REQUESTS (Processes → Requests, admins) ================= */
+  // Every request made to the server by any user (kept in the server's memory), newest first; a request's page shows
+  // its steps as a timeline (what the server did, when, how long, its own time), and "By route" the totals per route
+  // with the steps that take their time — what to look at to make the server quicker.
+  function reqState() {
+    if (!cache.requests) cache.requests = { f: { q: '', user: '', kind: '', status: '', min: '', sort: 'recent', route: '' }, data: null, error: null, older: [], routes: null, routeSort: 'total', open: {}, live: true, hideSmall: true, detail: null, timer: null };
+    return cache.requests;
+  }
+  function reqMs(ms) {
+    if (ms == null) return '—';
+    if (ms < 1) return (Math.round(ms * 100) / 100) + ' ms';
+    if (ms < 1000) return Math.round(ms) + ' ms';
+    if (ms < 60000) return (Math.round(ms / 10) / 100) + ' s';
+    return fmtTime(ms);
+  }
+  var REQ_STATUS = { 2: 'badge--ok', 3: '', 4: 'badge--warn', 5: 'badge--danger' };
+  function reqStatusBadge(r) {
+    if (r.running) return '<span class="badge badge--primary">' + esc(t('req.running')) + '</span>';
+    if (r.aborted) return '<span class="badge badge--danger">' + esc(t('req.aborted')) + '</span>';
+    return '<span class="badge ' + (REQ_STATUS[String(r.status)[0]] || '') + '">' + esc(r.status) + '</span>';
+  }
+  // (how slow, at a glance: green under 100 ms, amber under 1 s, red above)
+  function reqSpeed(ms) { return ms >= 1000 ? 'req-slow' : ms >= 100 ? 'req-mid' : 'req-fast'; }
+  function reqTabs(view) {
+    var tab = function (id, href, label) { return '<a class="tab' + (view === id ? ' is-active' : '') + '" href="' + href + '"' + (view === id ? ' aria-current="page"' : '') + '>' + esc(label) + '</a>'; };
+    return '<nav class="tabs files-tabs req-views" aria-label="' + esc(t('req.tab')) + '">' + tab('list', '#requests', t('req.viewRequests')) + tab('routes', '#requests?view=routes', t('req.viewRoutes')) + '</nav>';
+  }
+  function reqToolbar(st, d, routes) {
+    var opt = function (v, label, cur) { return '<option value="' + esc(v) + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + esc(label) + '</option>'; };
+    var f = st.f;
+    var live = '<label class="checkbox small"><input type="checkbox" id="req-live"' + (st.live ? ' checked' : '') + ' /><span>' + esc(t('req.live')) + '</span></label>';
+    var actions = '<button class="btn btn--outline btn--small" data-lib="req-recording" data-id="' + (d && d.recording ? 'off' : 'on') + '">' + icon(d && d.recording ? 'stop' : 'play') + esc(t(d && d.recording ? 'req.pause' : 'req.resume')) + '</button>' +
+      '<button class="btn btn--text btn--small btn--danger" data-lib="req-clear">' + esc(t('req.clear')) + '</button>';
+    if (routes) {
+      return '<div class="toolbar"><div class="toolbar__group"><select class="select select--compact" id="req-route-sort" aria-label="' + esc(t('req.sortBy')) + '">' +
+        ['total', 'avg', 'max', 'count', 'errors'].map(function (k) { return opt(k, t('req.routes.sort.' + k), st.routeSort); }).join('') + '</select>' +
+        '<select class="select select--compact" id="req-kind" aria-label="' + esc(t('req.kind')) + '">' + opt('', t('req.allKinds'), f.kind) + opt('api', t('req.kind.api'), f.kind) + opt('static', t('req.kind.static'), f.kind) + '</select></div>' +
+        '<div class="toolbar__group">' + live + actions + '</div></div>';
+    }
+    return '<div class="toolbar req-toolbar"><label class="search-field">' + icon('search') + '<input type="search" id="req-q" placeholder="' + esc(t('req.search')) + '" value="' + esc(f.q) + '" aria-label="' + esc(t('req.search')) + '" /></label>' +
+      '<div class="toolbar__group">' +
+        '<select class="select select--compact" id="req-user" aria-label="' + esc(t('req.col.user')) + '">' + opt('', t('req.allUsers'), f.user) + opt('-', t('req.signedOut'), f.user) +
+          ((d && d.users) || []).concat(f.user && f.user !== '-' && d && d.users.indexOf(f.user) === -1 ? [f.user] : []).map(function (u) { return opt(u, u, f.user); }).join('') + '</select>' +
+        '<select class="select select--compact" id="req-kind" aria-label="' + esc(t('req.kind')) + '">' + opt('', t('req.allKinds'), f.kind) + opt('api', t('req.kind.api'), f.kind) + opt('static', t('req.kind.static'), f.kind) + '</select>' +
+        '<select class="select select--compact" id="req-status" aria-label="' + esc(t('req.col.answer')) + '">' + opt('', t('req.anyStatus'), f.status) +
+          ['2', '3', '4', '5', 'error'].map(function (s) { return opt(s, t('req.status.' + s), f.status); }).join('') + '</select>' +
+        '<select class="select select--compact" id="req-min" aria-label="' + esc(t('req.col.time')) + '">' + opt('', t('req.anyTime'), f.min) +
+          [10, 100, 500, 1000, 5000].map(function (ms) { return opt(ms, t('req.atLeast', { ms: reqMs(ms) }), f.min); }).join('') + '</select>' +
+        '<select class="select select--compact" id="req-sort" aria-label="' + esc(t('req.sortBy')) + '">' + opt('recent', t('req.sortRecent'), f.sort) + opt('slowest', t('req.sortSlowest'), f.sort) + '</select>' +
+      '</div><div class="toolbar__group">' + live + actions + '</div></div>';
+  }
+  function reqStats(d) {
+    var s = d.stats;
+    return '<div class="req-stats">' +
+      '<p class="small">' + esc(t('req.stats', { kept: s.kept, size: d.size, inFlight: s.inFlight, avg: reqMs(s.avgMs), p95: reqMs(s.p95Ms), max: reqMs(s.maxMs), errors: s.errors })) + '</p>' +
+      '<p class="small' + (s.lag.maxMs >= 200 ? ' req-lag--high' : '') + '">' + esc(t('req.lag', { mean: reqMs(s.lag.meanMs), p99: reqMs(s.lag.p99Ms), max: reqMs(s.lag.maxMs) })) +
+        ' <span class="muted">' + esc(t('req.lagHelp')) + '</span></p>' +
+      (d.recording ? '' : '<p class="notice">' + esc(t('req.paused')) + '</p>') + '</div>';
+  }
+  function reqRows(items) {
+    var top = items.reduce(function (m, r) { return Math.max(m, r.ms || 0); }, 1);
+    return items.map(function (r) {
+      return '<tr class="req-row" data-req="' + r.id + '"><td class="small nowrap">' + esc(A().fmtDate(r.at)) + '</td>' +
+        '<td class="small">' + (r.user ? esc(r.user) : '<span class="muted">' + esc(t('req.signedOut')) + '</span>') + '</td>' +
+        '<td class="req-path"><a href="#requests?id=' + r.id + '"><span class="req-method">' + esc(r.method) + '</span> ' + esc(r.path) + '</a>' +
+          (r.query ? '<div class="muted small req-query">?' + esc(r.query) + '</div>' : '') + (r.error ? '<div class="small req-error">' + esc(r.error) + '</div>' : '') + '</td>' +
+        '<td>' + reqStatusBadge(r) + '</td>' +
+        '<td class="req-time ' + reqSpeed(r.ms) + '"><span class="req-time__bar" style="width:' + Math.max(2, Math.round((r.ms / top) * 100)) + '%"></span><span class="req-time__n">' + esc(reqMs(r.ms)) + '</span></td>' +
+        '<td class="small nowrap">' + esc(reqMs(r.ttfbMs)) + '</td><td class="small nowrap">' + esc(fmtLogSize(r.bytes)) + '</td><td class="small">' + r.steps + '</td></tr>';
+    }).join('');
+  }
+  function reqList(st) {
+    var d = st.data;
+    var head = reqToolbar(st, d, false);
+    if (st.error) return head + errorBanner(st.error);
+    if (!d) return head + spinner;
+    var items = d.items.concat(st.older);
+    var routeNote = st.f.route ? '<p class="notice">' + esc(t('req.onlyRoute', { route: st.f.route })) + ' <a href="#requests">' + esc(t('req.showAll')) + '</a></p>' : '';
+    if (!items.length) return head + reqStats(d) + routeNote + emptyState('lan', t('req.noneTitle'), t('req.none'));
+    var cols = ['when', 'user', 'request', 'answer', 'time', 'first', 'size', 'steps'];
+    return head + reqStats(d) + routeNote +
+      '<p class="muted small">' + esc(t('req.matched', { shown: items.length, count: d.matched })) + '</p>' +
+      '<div class="table-wrap"><table class="table req-table"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(t('req.col.' + c)) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      reqRows(items) + '</tbody></table></div>' +
+      (items.length < d.matched ? '<p><button class="btn btn--outline btn--pill" data-lib="req-more" data-id="' + items[items.length - 1].id + '">' + esc(t('req.more')) + '</button></p>' : '');
+  }
+  // A request's steps as a timeline: one row per step (nested ones indented), its bar where it ran in the request
+  function reqFlatten(node, depth, out, hideSmall) {
+    out.push({ n: node, depth: depth });
+    (node.steps || []).forEach(function (k) { if (!hideSmall || k.ms >= 1 || k.errors) reqFlatten(k, depth + 1, out, hideSmall); });
+    return out;
+  }
+  function reqSelfTotals(node, into) {
+    var name = node.name === 'request' && !into.depth ? '\u0000root' : node.name;
+    into.map[name] = (into.map[name] || 0) + node.selfMs;
+    into.depth++;
+    (node.steps || []).forEach(function (k) { reqSelfTotals(k, into); });
+    into.depth--;
+    return into.map;
+  }
+  function stepLabel(name) { return name === 'request' || name === '\u0000root' ? t('req.rootSelf') : name; }
+  function reqDetail(st, id) {
+    var back = '<p><a href="#requests">' + icon('arrow_back') + esc(t('req.back')) + '</a></p>';
+    var dv = st.detail && st.detail.id === id ? st.detail : null;
+    if (!dv) return back + spinner;
+    if (dv.error) return back + (dv.error.status === 404 ? emptyState('lan', t('req.noneTitle'), t('req.gone')) : errorBanner(dv.error));
+    var r = dv.data, root = r.root, total = Math.max(root.end, root.ms, 0.01);
+    var fact = function (label, value) { return '<div class="req-fact"><dt>' + esc(label) + '</dt><dd>' + value + '</dd></div>'; };
+    var facts = '<dl class="req-facts">' +
+      fact(t('req.detail.status'), reqStatusBadge(r)) +
+      fact(t('req.detail.total'), '<strong class="' + reqSpeed(r.ms) + '">' + esc(reqMs(r.ms)) + '</strong>') +
+      fact(t('req.detail.ttfb'), esc(reqMs(r.ttfbMs))) +
+      fact(t('req.detail.size'), esc(fmtLogSize(r.bytes))) +
+      fact(t('req.detail.user'), r.user ? esc(r.user) : esc(t('req.signedOut'))) +
+      fact(t('req.detail.ip'), esc(r.ip || '—')) +
+      fact(t('req.detail.when'), esc(A().fmtDate(r.at))) +
+      fact(t('req.detail.inFlight'), esc(String(r.inFlight))) +
+      fact(t('req.detail.lag'), '<span class="' + (r.lagMs >= 200 ? 'req-lag--high' : '') + '">' + esc(reqMs(r.lagMs)) + '</span>') +
+      fact(t('req.detail.route'), '<a href="#requests?route=' + encodeURIComponent(r.route) + '">' + esc(r.route) + '</a>') +
+      (r.error ? fact(t('req.detail.error'), '<span class="req-error">' + esc(r.error) + '</span>') : '') + '</dl>';
+    var rows = reqFlatten(root, 0, [], st.hideSmall).map(function (x) {
+      var n = x.n, left = (n.start / total) * 100, width = Math.max(0.4, ((n.end - n.start) / total) * 100);
+      var share = Math.round((n.ms / total) * 1000) / 10;
+      return '<tr class="req-step' + (x.depth ? '' : ' req-step--root') + '"><td class="req-step__name" style="padding-left:' + (8 + x.depth * 16) + 'px">' +
+          '<span class="req-step__label">' + esc(x.depth ? stepLabel(n.name) : t('req.root')) + '</span>' + (n.count > 1 ? ' <span class="badge">' + esc(t('req.times', { count: n.count })) + '</span>' : '') +
+          (n.errors ? ' <span class="badge badge--danger">' + esc(t('req.stepErrors', { count: n.errors })) + '</span>' : '') +
+          (n.detail ? '<div class="muted small">' + esc(n.detail) + '</div>' : '') + '</td>' +
+        '<td class="req-step__track"><span class="req-step__bar ' + reqSpeed(n.ms) + '" style="left:' + left.toFixed(2) + '%;width:' + Math.min(100 - left, width).toFixed(2) + '%" title="' + esc(reqMs(n.start) + ' → ' + reqMs(n.end)) + '"></span></td>' +
+        '<td class="small nowrap req-num">' + esc(reqMs(n.ms)) + (x.depth ? ' <span class="muted">(' + share + '%)</span>' : '') + (n.count > 1 ? '<div class="muted">' + esc(t('req.slowestRun', { ms: reqMs(n.max) })) + '</div>' : '') + '</td>' +
+        '<td class="small nowrap req-num">' + esc(reqMs(n.selfMs)) + '</td></tr>';
+    }).join('');
+    var totals = reqSelfTotals(root, { map: {}, depth: 0 });
+    var where = Object.keys(totals).map(function (k) { return { name: k, ms: totals[k] }; }).filter(function (x) { return x.ms > 0; })
+      .sort(function (a, b) { return b.ms - a.ms; }).slice(0, 10);
+    var whereHtml = where.map(function (x) {
+      var pc = Math.round((x.ms / total) * 1000) / 10;
+      return '<li><span class="req-where__name">' + esc(stepLabel(x.name)) + '</span><span class="req-where__track"><span class="req-where__bar" style="width:' + Math.min(100, pc) + '%"></span></span><span class="small nowrap">' + esc(reqMs(x.ms)) + ' · ' + pc + '%</span></li>';
+    }).join('');
+    return back +
+      '<section class="card card--wide"><h2 class="card__title req-title"><span class="req-method">' + esc(r.method) + '</span> ' + esc(r.path) + '</h2>' +
+        (r.query ? '<p class="muted small req-query">?' + esc(r.query) + '</p>' : '') + facts + '</section>' +
+      '<section class="card card--wide"><h2 class="card__title">' + esc(t('req.where')) + '</h2><p class="field__help">' + esc(t('req.whereHelp')) + '</p><ol class="req-where">' + whereHtml + '</ol></section>' +
+      '<section class="card card--wide"><div class="req-steps__head"><h2 class="card__title">' + esc(t('req.steps')) + '</h2>' +
+        '<label class="checkbox small"><input type="checkbox" id="req-hide-small"' + (st.hideSmall ? ' checked' : '') + ' /><span>' + esc(t('req.hideSmall')) + '</span></label></div>' +
+        '<p class="field__help">' + esc(t('req.stepsHelp')) + '</p>' +
+        '<div class="table-wrap"><table class="table req-steps"><thead><tr><th>' + esc(t('req.col.step')) + '</th><th class="req-step__track">' + esc(t('req.col.timeline', { ms: reqMs(total) })) + '</th><th>' + esc(t('req.col.time')) + '</th><th>' + esc(t('req.col.own')) + '</th></tr></thead><tbody>' +
+        rows + '</tbody></table></div>' +
+        (r.dropped ? '<p class="muted small">' + esc(t('req.dropped', { count: r.dropped })) + '</p>' : '') + '</section>';
+  }
+  function reqRoutes(st, d) {
+    var head = reqToolbar(st, d, true);
+    var rd = st.routes;
+    if (st.error) return head + errorBanner(st.error);
+    if (!rd) return head + spinner;
+    var items = rd.items.filter(function (r) { return !st.f.kind || r.kind === st.f.kind; });
+    var intro = '<p class="field__help">' + esc(t('req.routes.help', { since: A().fmtDate(rd.since) })) + '</p>';
+    if (!items.length) return head + intro + emptyState('lan', t('req.noneTitle'), t('req.routes.none'));
+    var cols = ['route', 'count', 'avg', 'p50', 'p95', 'max', 'total', 'errors'];
+    return head + intro + '<div class="table-wrap"><table class="table req-table req-routes"><thead><tr><th></th>' + cols.map(function (c) { return '<th>' + esc(t('req.col.' + c)) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      items.map(function (r) {
+        var open = st.open[r.route];
+        var steps = open ? '<tr class="req-route-steps"><td></td><td colspan="8"><h3 class="small">' + esc(t('req.routes.steps')) + '</h3><ol class="req-where">' + r.steps.map(function (s) {
+          return '<li><span class="req-where__name">' + esc(stepLabel(s.name)) + (s.count > r.count ? ' <span class="muted small">' + esc(t('req.perRequest', { count: Math.round((s.count / r.count) * 10) / 10 })) + '</span>' : '') + '</span>' +
+            '<span class="req-where__track"><span class="req-where__bar" style="width:' + Math.min(100, s.share) + '%"></span></span><span class="small nowrap">' + esc(reqMs(s.ms / r.count)) + ' ' + esc(t('req.avgEach')) + ' · ' + s.share + '%</span></li>';
+        }).join('') + '</ol><p class="small"><a href="#requests?route=' + encodeURIComponent(r.route) + '">' + esc(t('req.sameRoute')) + '</a>' +
+          (r.maxId ? ' · <a href="#requests?id=' + r.maxId + '">' + esc(t('req.slowestOne')) + '</a>' : '') + '</p></td></tr>' : '';
+        return '<tr><td><button class="btn btn--icon btn--small req-open' + (open ? ' is-open' : '') + '" data-lib="req-route-open" data-id="' + esc(r.route) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + esc(t('req.routes.steps')) + '">' + icon('chevron_right') + '</button></td>' +
+          '<td class="req-path"><span class="req-method">' + esc(r.route.split(' ')[0]) + '</span> ' + esc(r.route.slice(r.route.indexOf(' ') + 1)) + '</td>' +
+          '<td class="small">' + r.count + '</td><td class="small nowrap ' + reqSpeed(r.avgMs) + '">' + esc(reqMs(r.avgMs)) + '</td><td class="small nowrap">' + esc(reqMs(r.p50Ms)) + '</td>' +
+          '<td class="small nowrap ' + reqSpeed(r.p95Ms) + '">' + esc(reqMs(r.p95Ms)) + '</td>' +
+          '<td class="small nowrap">' + (r.maxId ? '<a href="#requests?id=' + r.maxId + '">' + esc(reqMs(r.maxMs)) + '</a>' : esc(reqMs(r.maxMs))) + '</td>' +
+          '<td class="small nowrap"><strong>' + esc(reqMs(r.totalMs)) + '</strong></td>' +
+          '<td class="small">' + (r.errors || r.clientErrors ? '<span class="' + (r.errors ? 'req-error' : '') + '">' + (r.errors + r.clientErrors) + '</span>' : '0') + '</td></tr>' + steps;
+      }).join('') + '</tbody></table></div>';
+  }
+  var requestsPage = {
+    title: function () { return t('req.tab'); },
+    render: function (route) {
+      var st = reqState(), id = Number(route.query.get('id')) || 0, view = route.query.get('view') === 'routes' ? 'routes' : 'list';
+      var head = '<h1 class="page-title">' + esc(t('nav.processes')) + '</h1>' + procTabs('requests', 0) +
+        '<p class="page-lead">' + esc(t('req.intro', { size: (st.data && st.data.size) || 2000 })) + '</p>';
+      if (id) return head + reqDetail(st, id);
+      return head + reqTabs(view) + (view === 'routes' ? reqRoutes(st, st.data) : reqList(st));
+    },
+    mount: function (el) {
+      var st = reqState();
+      var reload = function () { st.older = []; requestsPage.enter(A().parseRoute()); };
+      var q = $('#req-q', el), timer;
+      if (q) q.addEventListener('input', function () { st.f.q = q.value; st.focusQ = true; clearTimeout(timer); timer = setTimeout(reload, 250); });
+      if (q && st.focusQ) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); st.focusQ = false; }
+      ['user', 'kind', 'status', 'min', 'sort'].forEach(function (k) {
+        var s = $('#req-' + k, el);
+        if (s) s.addEventListener('change', function () { st.f[k] = s.value; reload(); });
+      });
+      var rs = $('#req-route-sort', el);
+      if (rs) rs.addEventListener('change', function () { st.routeSort = rs.value; reload(); });
+      var live = $('#req-live', el);
+      if (live) live.addEventListener('change', function () { st.live = live.checked; reload(); });
+      var hide = $('#req-hide-small', el);
+      if (hide) hide.addEventListener('change', function () { st.hideSmall = hide.checked; A().renderPage(); });
+      // (a row opens its request; its link and text selection still work)
+      Array.prototype.forEach.call(el.querySelectorAll('.req-row'), function (tr) {
+        tr.addEventListener('click', function (e) {
+          if (e.target.closest('a') || String(window.getSelection() || '')) return;
+          location.hash = '#requests?id=' + tr.getAttribute('data-req');
+        });
+      });
+    },
+    enter: function (route, refresh) {
+      var st = reqState(), id = Number(route.query.get('id')) || 0, view = route.query.get('view') === 'routes' ? 'routes' : 'list';
+      clearTimeout(st.timer);
+      if (!id) st.f.route = route.query.get('route') || '';
+      var f = st.f;
+      var work;
+      if (id) {
+        if (!st.detail || st.detail.id !== id) st.detail = { id: id };
+        work = api('GET', '/api/requests/' + id).then(function (r) { st.detail = { id: id, data: r.request }; }, function (e) { st.detail = { id: id, error: e }; });
+      } else {
+        var listQ = api('GET', '/api/requests?' + Store.qs({ q: f.q || undefined, user: f.user || undefined, kind: f.kind || undefined, status: f.status || undefined, min: f.min || undefined, sort: f.sort !== 'recent' ? f.sort : undefined, route: f.route || undefined, limit: 200 }))
+          .then(function (r) { st.data = r; st.error = null; }, function (e) { st.error = e; });
+        var routesQ = view === 'routes' ? api('GET', '/api/requests/routes?' + Store.qs({ sort: st.routeSort })).then(function (r) { st.routes = r; }, function (e) { st.error = e; }) : null;
+        work = Promise.all([listQ, routesQ]);
+      }
+      return work.then(function () {
+        if (A().parseRoute().name !== 'requests' || location.hash !== route.hash) return;
+        // (a live refresh doesn't redraw under an open menu or selected text; the next one does)
+        var busy = refresh === true && (/^SELECT$/.test((document.activeElement || {}).tagName) || String(window.getSelection() || ''));
+        if (!busy) A().renderPage();
+        var running = id && st.detail && st.detail.data && st.detail.data.running;
+        if ((st.live && !id && !st.older.length) || running) st.timer = Store.later(function () { if (location.hash === route.hash) requestsPage.enter(route, true); }, 3000);
       });
     }
   };
@@ -5872,6 +6107,24 @@
       case 'task-stop':
         btn.disabled = true;
         return api('POST', '/api/tasks/' + encodeURIComponent(id) + '/stop').then(function () { A().toast(t('proc.task.stopping')); }, function (e) { btn.disabled = false; fail(e); });
+      case 'req-clear':
+        if (!confirm(t('req.clearConfirm'))) return;
+        return api('POST', '/api/requests/clear').then(function () { var rs = reqState(); rs.older = []; rs.routes = null; requestsPage.enter(A().parseRoute()); }, fail);
+      case 'req-recording':
+        btn.disabled = true;
+        return api('POST', '/api/requests/recording', { on: id === 'on' }).then(function () { requestsPage.enter(A().parseRoute()); }, function (e) { btn.disabled = false; fail(e); });
+      case 'req-route-open': { var ro = reqState(); ro.open[id] = !ro.open[id]; A().renderPage(); return; }
+      case 'req-more': {
+        var rq = reqState(), f = rq.f;
+        btn.disabled = true;
+        return api('GET', '/api/requests?' + Store.qs({ q: f.q || undefined, user: f.user || undefined, kind: f.kind || undefined, status: f.status || undefined, min: f.min || undefined, route: f.route || undefined, sort: f.sort !== 'recent' ? f.sort : undefined, before: f.sort === 'slowest' ? undefined : id, limit: 200 }))
+          .then(function (r) {
+            // (older ones: the list stops refreshing by itself while they're shown — Live starts it again)
+            var have = {}; rq.data.items.concat(rq.older).forEach(function (x) { have[x.id] = true; });
+            rq.older = rq.older.concat(r.items.filter(function (x) { return !have[x.id]; }));
+            clearTimeout(rq.timer); A().renderPage();
+          }, function (e) { btn.disabled = false; fail(e); });
+      }
       case 'log-delete':
         if (!confirm(t('logs.deleteConfirm'))) return;
         return api('DELETE', '/api/logs/' + encodeURIComponent(id)).then(function () { logsPage.enter(A().parseRoute()); }, fail);
@@ -6367,6 +6620,7 @@
     rename: renamePage,
     processes: processes,
     logs: logsPage,
+    requests: requestsPage,
     'server-settings': serverSettings,
     read: { render: function () { return ''; }, title: function () { return t('reader.title'); } },
     reset: reset,

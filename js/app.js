@@ -17,6 +17,7 @@
     rename: { adminOnly: true }, // old address of File management
     processes: { adminOnly: true },
     logs: { adminOnly: true },
+    requests: { adminOnly: true },
     'server-settings': { adminOnly: true },
     users: { adminOnly: true, key: 'nav.users' },
     updates: { adminOnly: true, key: 'nav.updates' }
@@ -349,7 +350,7 @@
       items.push({ href: '#files', icon: 'folder_open', key: 'nav.files', match: ['files', 'rename'] });
       items.push({ href: '#catalog', icon: 'travel_explore', key: 'nav.catalog', match: ['catalog'] });
       items.push({ href: '#downloads', icon: 'download', key: 'nav.downloads', match: ['downloads'] });
-      items.push({ href: '#processes', icon: 'memory', key: 'nav.processes', match: ['processes', 'logs'] }); // (Logs is one of its tabs)
+      items.push({ href: '#processes', icon: 'memory', key: 'nav.processes', match: ['processes', 'logs', 'requests'] }); // (Logs and Requests are tabs of it)
       items.push({ href: '#server-settings', icon: 'tune', key: 'nav.serverSettings' });
       items.push({ href: '#users', icon: 'group', key: 'nav.users' });
       items.push({ href: '#updates', icon: 'update', key: 'nav.updates' });

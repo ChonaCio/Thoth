@@ -23,9 +23,29 @@ const metadata = require('./library/metadata');
 const rename = require('./library/rename');
 const media = require('./library/media');
 const tasks = require('./library/tasks');
+const trace = require('./library/reqtrace');
 
 // Deleting a user also deletes their reading progress
 auth.hooks.userDeleted.push(username => libraryStore.removeUser(username));
+
+// Requests (Processes → Requests): each request's steps — the API's route, and every call to these modules made
+// while answering it (wrapped once all are loaded; tiny helpers called per item are left out)
+trace.setUserResolver(req => { try { return auth.requireUser(req).user.username; } catch { return null; } });
+trace.wrapModule(auth, 'auth', { skip: ['httpError', 'requireUser', 'requireAdmin', 'setupRequired'] });
+trace.wrapModule(library, 'api');
+trace.wrapModule(libraryStore, 'store', { skip: ['titleKey', 'workOwnerId', 'generation', 'progressVersion', 'progressVersionOf', 'baseGeneration', 'booksOf', 'newId', 'stableId', 'collator',
+  'canAccessLibrary', 'userKey', 'splitEdition', 'linksOf', 'progressOf', 'compareBooks', 'touch', 'dataSig'] });
+trace.wrapModule(scanner, 'scanner');
+trace.wrapModule(metadata, 'metadata');
+trace.wrapModule(rename, 'files');
+trace.wrapModule(media, 'media');
+trace.wrapModule(tasks, 'tasks');
+trace.wrapModule(updater, 'updates');
+trace.wrapModule(require('./library/catalog'), 'catalog');
+trace.wrapModule(require('./library/downloads'), 'downloads', { skip: ['statusOf'] });
+trace.wrapModule(require('./library/netshare'), 'netshare');
+trace.wrapModule(require('./library/backup'), 'backup');
+trace.wrapModule(require('./library/zip'), 'zip');
 
 const PORT = Number(process.env.PORT) || 3000;
 // 0.0.0.0 = reachable from other devices (needed in containers/headless servers).
@@ -58,8 +78,9 @@ const PUBLIC_EXT = new Set(['.html', '.css', '.js', '.svg', '.png', '.ico']);
 const MAX_BODY = 1024 * 1024;
 
 function sendJson(res, status, body, headers) {
+  const text = trace.step('encode answer (JSON)', () => JSON.stringify(body));
   res.writeHead(status, Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, headers || {}));
-  res.end(JSON.stringify(body));
+  res.end(text);
 }
 
 function readBody(req, limit = MAX_BODY) {
@@ -105,7 +126,7 @@ async function handleApi(req, res, url) {
       }
       // A cover upload (image as base64 in JSON) may be bigger than other requests
       // Bigger bodies: an uploaded cover image, a long list of files to rename
-      body = await readBody(req, /^\/api\/series\/[\w-]+\/cover$/.test(url.pathname) ? 12 * 1024 * 1024 : (url.pathname === '/api/rename/apply' || url.pathname === '/api/files/delete') ? 16 * 1024 * 1024 : /^\/api\/backup\/(check|import)$/.test(url.pathname) ? 64 * 1024 * 1024 : MAX_BODY);
+      body = await trace.step('read request body', () => readBody(req, /^\/api\/series\/[\w-]+\/cover$/.test(url.pathname) ? 12 * 1024 * 1024 : (url.pathname === '/api/rename/apply' || url.pathname === '/api/files/delete') ? 16 * 1024 * 1024 : /^\/api\/backup\/(check|import)$/.test(url.pathname) ? 64 * 1024 * 1024 : MAX_BODY));
       if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
     }
 
@@ -170,6 +191,32 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { name: tm[1], size: fs.statSync(file).size, lines: tasks.tail(file, lines) });
     }
 
+    // ---- requests (Processes → Requests): every request, its steps, totals per route (administrators) ----
+    if (url.pathname === '/api/requests' && method === 'GET') {
+      auth.requireAdmin(req);
+      const f = Object.fromEntries(['q', 'user', 'kind', 'status', 'min', 'route', 'sort', 'limit', 'before'].map(k => [k, url.searchParams.get(k) || '']));
+      return sendJson(res, 200, trace.list(f));
+    }
+    if (url.pathname === '/api/requests/routes' && method === 'GET') {
+      auth.requireAdmin(req);
+      return sendJson(res, 200, trace.routeList({ sort: url.searchParams.get('sort') || 'total', kind: url.searchParams.get('kind') || '' }));
+    }
+    if (url.pathname === '/api/requests/clear' && method === 'POST') {
+      const { user } = auth.requireAdmin(req);
+      trace.clear();
+      console.log(`[requests] cleared by ${user.username}`);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/requests/recording' && method === 'POST') {
+      auth.requireAdmin(req);
+      return sendJson(res, 200, trace.setRecording(body.on !== false));
+    }
+    if ((tm = /^\/api\/requests\/(\d+)$/.exec(url.pathname)) && method === 'GET') {
+      auth.requireAdmin(req);
+      const r = trace.get(tm[1]);
+      return r ? sendJson(res, 200, { request: r }) : sendJson(res, 404, { error: 'notFound', message: 'That request is no longer kept.' });
+    }
+
     // ---- processes: the web server and the library scan service (administrators) ----
     if (url.pathname === '/api/processes' && method === 'GET') {
       auth.requireAdmin(req);
@@ -231,7 +278,7 @@ async function handleApi(req, res, url) {
     // (updated files, server not restarted yet). Distinct from "that item doesn't exist".
     return sendJson(res, 404, { error: 'unknownEndpoint', message: `This server has no ${method} ${url.pathname}.` });
   } catch (e) {
-    if (!e.status || e.status >= 500) console.error('[api]', e.message);
+    if (!e.status || e.status >= 500) { console.error('[api]', e.message); trace.setError(e); }
     if (res.headersSent) return res.destroy();
     // (help: how to fix it, when the error has one — e.g. how to mount a network share)
     return sendJson(res, e.status || 500, Object.assign({ error: e.code || 'internal', message: e.message }, e.help && e.status < 500 ? { help: e.help } : {}));
@@ -240,8 +287,12 @@ async function handleApi(req, res, url) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
-  if (url.pathname.startsWith('/api/')) return handleApi(req, res, url);
+  const isApi = url.pathname.startsWith('/api/');
+  const rec = trace.begin(req, res, { kind: isApi ? 'api' : 'static' });
+  return trace.within(rec, () => (isApi ? handleApi(req, res, url) : handleStatic(req, res, url)));
+});
 
+function handleStatic(req, res, url) {
   let urlPath;
   try { urlPath = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
   const file = path.normalize(path.join(ROOT, urlPath === '/' ? 'index.html' : urlPath));
@@ -251,7 +302,7 @@ const server = http.createServer((req, res) => {
   if (!allowed) {
     res.writeHead(403); return res.end('Forbidden');
   }
-  staticFile(file).then(f => {
+  trace.step('static file (memory or disk)', () => staticFile(file)).then(f => {
     if (!f) { res.writeHead(404); return res.end('Not found'); }
     // no-cache: the browser asks again each time (a reload after installing an update always gets the new files),
     // but with the file's ETag: unchanged files are answered "304 Not Modified" without sending them again
@@ -265,7 +316,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, headers);
     res.end(req.method === 'HEAD' ? undefined : body);
   }, () => { res.writeHead(404); res.end('Not found'); });
-});
+}
 
 // The app's own files (pages, scripts, styles, translations, icons), kept in memory: read once (again when a
 // file changes on disk: an update), compressed once for browsers that take gzip, with an ETag from their content

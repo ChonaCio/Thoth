@@ -7,6 +7,7 @@
 const os = require('os');
 const path = require('path');
 const { fork } = require('child_process');
+const trace = require('../reqtrace');
 
 const services = new Map();
 const SAVE_EVERY_MS = Math.max(1000, Number(process.env.THOTH_CACHE_SAVE_MS) || 5 * 60 * 1000); // (tests: shorter)
@@ -99,7 +100,8 @@ function cacheService(kind, { label, persist = null } = {}) {
     s.requests++;
     if (!QUIET.has(op)) s.dirty = true;
     clearTimeout(s.idleTimer);
-    return send(op, args);
+    // (a step of the request being answered, on Processes → Requests: the time includes waiting for the process)
+    return trace.step(`cache ${s.label}: ${op}`, () => send(op, args), s.mode === 'inline' ? 'inside the server' : 'cache process');
   };
   // Saves what it keeps now (only when it was used since the last save, and its process is there)
   s.save = () => {
