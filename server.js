@@ -72,7 +72,7 @@ const TYPES = {
 };
 // The only static files ever served: the page itself and its CSS/JS. Everything else in the app folder
 // (data, server code, and any comics someone keeps inside it) is only reachable through the signed-in API.
-const PUBLIC_FILES = new Set(['index.html']);
+const PUBLIC_FILES = new Set(['index.html', 'favicon.svg']);
 const PUBLIC_DIRS = new Set(['css', 'js']);
 const PUBLIC_EXT = new Set(['.html', '.css', '.js', '.svg', '.png', '.ico']);
 const MAX_BODY = 1024 * 1024;
@@ -194,7 +194,7 @@ async function handleApi(req, res, url) {
     // ---- requests (Processes → Requests): every request, its steps, totals per route (administrators) ----
     if (url.pathname === '/api/requests' && method === 'GET') {
       auth.requireAdmin(req);
-      const f = Object.fromEntries(['q', 'user', 'kind', 'status', 'min', 'route', 'sort', 'limit', 'before'].map(k => [k, url.searchParams.get(k) || '']));
+      const f = Object.fromEntries(['q', 'user', 'kind', 'status', 'min', 'route', 'sort', 'limit', 'before', 'group', 'offset'].map(k => [k, url.searchParams.get(k) || '']));
       return sendJson(res, 200, trace.list(f));
     }
     if (url.pathname === '/api/requests/routes' && method === 'GET') {
@@ -210,6 +210,11 @@ async function handleApi(req, res, url) {
     if (url.pathname === '/api/requests/recording' && method === 'POST') {
       auth.requireAdmin(req);
       return sendJson(res, 200, trace.setRecording(body.on !== false));
+    }
+    if ((tm = /^\/api\/requests\/pages\/(\d+)$/.exec(url.pathname)) && method === 'GET') {
+      auth.requireAdmin(req);
+      const g = trace.getGroup(tm[1]);
+      return g ? sendJson(res, 200, { page: g }) : sendJson(res, 404, { error: 'notFound', message: 'That page’s requests are no longer kept.' });
     }
     if ((tm = /^\/api\/requests\/(\d+)$/.exec(url.pathname)) && method === 'GET') {
       auth.requireAdmin(req);
@@ -295,6 +300,8 @@ const server = http.createServer((req, res) => {
 function handleStatic(req, res, url) {
   let urlPath;
   try { urlPath = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
+  // (browsers, and anything else, ask for /favicon.ico by themselves: the app's icon)
+  if (urlPath === '/favicon.ico') urlPath = '/favicon.svg';
   const file = path.normalize(path.join(ROOT, urlPath === '/' ? 'index.html' : urlPath));
   const parts = path.relative(ROOT, file).split(path.sep);
   const allowed = file.startsWith(ROOT + path.sep) && PUBLIC_EXT.has(path.extname(file).toLowerCase()) &&

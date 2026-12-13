@@ -99,6 +99,35 @@ const call = async (m, u, b, cookie) => {
     `per route: how many, average, median, 95%, slowest (with its request), and where its time goes (${sr && sr.steps.map(s => s.name + ' ' + s.share + '%').join(', ')})`);
   ok(routes.every((r, i, a) => !i || a[i - 1].totalMs >= r.totalMs), 'routes sorted by total time (what costs the server most first)');
 
+  // The app's icon, at its own address and at /favicon.ico (browsers ask for it by themselves)
+  const ico = await fetch(BASE + '/favicon.ico'), svg = await fetch(BASE + '/favicon.svg');
+  ok(ico.status === 200 && /svg/.test(ico.headers.get('content-type')) && svg.status === 200, `the icon: /favicon.ico and /favicon.svg answered (${ico.status}, ${svg.status})`);
+
+  // Grouped by page: a browser opening the app, then two pages; its covers and files (no page sent) go with the page shown
+  {
+    const UA = 'test-browser/1';
+    const asBrowser = (u, view, page, cookie = reader) => fetch(BASE + u, { headers: Object.assign({ 'User-Agent': UA, Cookie: cookie }, view ? { 'X-Thoth-View': view, 'X-Thoth-Page': encodeURIComponent(page) } : {}) });
+    await asBrowser('/');                                            // opening the app…
+    await asBrowser('/css/styles.css');
+    await asBrowser('/api/session', 'v1', '#home');                  // …its first page takes it over
+    await asBrowser('/api/home', 'v1', '#home');
+    await asBrowser('/favicon.ico');
+    await asBrowser('/api/series', 'v2', '#library/all');            // another page
+    await asBrowser('/api/series/nope/thumbnail');                    // an <img>: no page sent → the page shown
+    await asBrowser('/api/requests', 'v3', '#requests', admin);      // (another browser: its own)
+    const pages = (await call('GET', '/api/requests?group=1&user=reader', null, admin)).data;
+    const home = pages.items.find(g => g.page === '#home'), lib = pages.items.find(g => g.page === '#library/all');
+    ok(pages.grouped && home && lib && home.kind === 'load' && home.count === 5 && lib.count === 2 && home.user === 'reader',
+      `requests grouped by the page that made them: opening the app + #home (5: /, styles, session, home, icon), #library/all (2: its list and a thumbnail) (${pages.items.map(g => g.page + ':' + g.count).join(', ')})`);
+    ok(pages.items.indexOf(lib) < pages.items.indexOf(home) && lib.busyMs > 0 && lib.spanMs >= 0 && lib.slowest && lib.bytes > 0, 'pages newest first, each with the server busy for it, first to last, the slowest, the size');
+    const pg = (await call('GET', `/api/requests/pages/${lib.id}`, null, admin)).data.page;
+    ok(pg && pg.requests.map(r => r.path).join() === '/api/series,/api/series/nope/thumbnail' && pg.requests[1].start >= 0 && pg.requests.every(r => r.group === lib.id),
+      `a page: its requests in order, each with when it began (${pg && pg.requests.map(r => r.path + '@' + r.start).join(', ')})`);
+    const one = (await call('GET', `/api/requests/${pg.requests[1].id}`, null, admin)).data.request;
+    ok(one.groupInfo && one.groupInfo.id === lib.id && one.groupInfo.page === '#library/all', 'a request knows the page it is part of');
+    ok((await call('GET', '/api/requests/pages/999999', null, admin)).status === 404, 'a page no longer kept: not found');
+  }
+
   // Kept: at most THOTH_REQUEST_LOG_SIZE (50)
   for (let i = 0; i < 60; i++) await call('GET', '/api/libraries', null, reader);
   const capped = (await call('GET', '/api/requests?limit=1000', null, admin)).data;

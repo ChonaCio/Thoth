@@ -6,13 +6,26 @@
 (function () {
   var PREFS_KEY = 'thoth.prefs';
 
+  // The page being looked at (a new one each time the address changes): sent with every request, so the server's
+  // Requests page (Processes → Requests) groups what each page asked for — its covers and files come along by
+  // themselves. (Registered before the pages' own listener: their first requests already carry the new page.)
+  var view = { id: '', page: '' };
+  var here = function () { return (typeof location !== 'undefined' && location.hash) || ''; };
+  function newView() { view = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), page: here() || '#' }; }
+  newView();
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('hashchange', newView);
+
   async function request(method, url, body) {
     var res;
+    var headers = method === 'GET' ? {} : { 'Content-Type': 'application/json' };
+    headers['X-Thoth-View'] = view.id;
+    // (the address now: the app may set its first one without a page change)
+    headers['X-Thoth-Page'] = encodeURIComponent((here() || view.page).slice(0, 300));
     try {
       res = await fetch(url, {
         method: method,
         credentials: 'same-origin',
-        headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
+        headers: headers,
         body: method === 'GET' ? undefined : JSON.stringify(body || {})
       });
     } catch (e) {

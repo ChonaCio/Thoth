@@ -4958,7 +4958,7 @@
   function logView(st, name) {
     var v = st.view && st.view.name === name ? st.view : null;
     var item = st.data && st.data.logs.filter(function (l) { return l.name === name; })[0];
-    return '<p><a href="#logs">' + icon('arrow_back') + esc(t('logs.back')) + '</a></p>' +
+    return '<p><a class="back-link" href="#logs">' + icon('arrow_back') + esc(t('logs.back')) + '</a></p>' +
       '<section class="card card--wide"><div class="proc-card__head"><span class="lib-card__icon">' + icon('description') + '</span><div><h2 class="card__title">' + esc((item && item.title) || name) + '</h2>' +
         '<span class="muted small">' + esc(name) + (v ? ' · ' + fmtLogSize(v.size) : '') + '</span></div></div>' +
         '<div class="lib-card__actions"><a class="btn btn--primary btn--pill" href="/api/logs/' + encodeURIComponent(name) + '?download=1" download="' + esc(name) + '">' + icon('download') + esc(t('logs.download')) + '</a></div>' +
@@ -5003,7 +5003,7 @@
   // its steps as a timeline (what the server did, when, how long, its own time), and "By route" the totals per route
   // with the steps that take their time — what to look at to make the server quicker.
   function reqState() {
-    if (!cache.requests) cache.requests = { f: { q: '', user: '', kind: '', status: '', min: '', sort: 'recent', route: '' }, data: null, error: null, older: [], routes: null, routeSort: 'total', open: {}, live: true, hideSmall: true, detail: null, timer: null };
+    if (!cache.requests) cache.requests = { f: { q: '', user: '', kind: '', status: '', min: '', sort: 'recent', route: '' }, grouped: true, data: null, error: null, older: [], routes: null, routeSort: 'total', open: {}, live: true, hideSmall: true, detail: null, page: null, timer: null };
     return cache.requests;
   }
   function reqMs(ms) {
@@ -5046,8 +5046,8 @@
           ['2', '3', '4', '5', 'error'].map(function (s) { return opt(s, t('req.status.' + s), f.status); }).join('') + '</select>' +
         '<select class="select select--compact" id="req-min" aria-label="' + esc(t('req.col.time')) + '">' + opt('', t('req.anyTime'), f.min) +
           [10, 100, 500, 1000, 5000].map(function (ms) { return opt(ms, t('req.atLeast', { ms: reqMs(ms) }), f.min); }).join('') + '</select>' +
-        '<select class="select select--compact" id="req-sort" aria-label="' + esc(t('req.sortBy')) + '">' + opt('recent', t('req.sortRecent'), f.sort) + opt('slowest', t('req.sortSlowest'), f.sort) + '</select>' +
-      '</div><div class="toolbar__group">' + live + actions + '</div></div>';
+        '<select class="select select--compact" id="req-sort" aria-label="' + esc(t('req.sortBy')) + '">' + opt('recent', t('req.sortRecent'), f.sort) + opt('slowest', t(st.grouped ? 'req.sortBusiest' : 'req.sortSlowest'), f.sort) + '</select>' +
+      '</div><div class="toolbar__group"><label class="checkbox small"><input type="checkbox" id="req-grouped"' + (st.grouped ? ' checked' : '') + ' /><span>' + esc(t('req.grouped')) + '</span></label>' + live + actions + '</div></div>';
   }
   function reqStats(d) {
     var s = d.stats;
@@ -5060,7 +5060,7 @@
   function reqRows(items) {
     var top = items.reduce(function (m, r) { return Math.max(m, r.ms || 0); }, 1);
     return items.map(function (r) {
-      return '<tr class="req-row" data-req="' + r.id + '"><td class="small nowrap">' + esc(A().fmtDate(r.at)) + '</td>' +
+      return '<tr class="req-row" data-href="#requests?id=' + r.id + '"><td class="small nowrap">' + esc(A().fmtDate(r.at)) + '</td>' +
         '<td class="small">' + (r.user ? esc(r.user) : '<span class="muted">' + esc(t('req.signedOut')) + '</span>') + '</td>' +
         '<td class="req-path"><a href="#requests?id=' + r.id + '"><span class="req-method">' + esc(r.method) + '</span> ' + esc(r.path) + '</a>' +
           (r.query ? '<div class="muted small req-query">?' + esc(r.query) + '</div>' : '') + (r.error ? '<div class="small req-error">' + esc(r.error) + '</div>' : '') + '</td>' +
@@ -5068,6 +5068,62 @@
         '<td class="req-time ' + reqSpeed(r.ms) + '"><span class="req-time__bar" style="width:' + Math.max(2, Math.round((r.ms / top) * 100)) + '%"></span><span class="req-time__n">' + esc(reqMs(r.ms)) + '</span></td>' +
         '<td class="small nowrap">' + esc(reqMs(r.ttfbMs)) + '</td><td class="small nowrap">' + esc(fmtLogSize(r.bytes)) + '</td><td class="small">' + r.steps + '</td></tr>';
     }).join('');
+  }
+  // A page view's name: its address in the app, else what it was (loading the app; requests no page made)
+  function reqPageLabel(g) {
+    if (g.page) return g.page === '#' ? t('req.group.home') : g.page;
+    return t(g.kind === 'load' ? 'req.group.load' : 'req.group.other');
+  }
+  function reqGroupRows(items) {
+    var top = items.reduce(function (m, g) { return Math.max(m, g.busyMs || 0); }, 1);
+    return items.map(function (g) {
+      return '<tr class="req-row" data-href="#requests?page=' + g.id + '"><td class="small nowrap">' + esc(A().fmtDate(g.at)) + '</td>' +
+        '<td class="small">' + (g.user ? esc(g.user) : '<span class="muted">' + esc(t('req.signedOut')) + '</span>') + '</td>' +
+        '<td class="req-path"><a href="#requests?page=' + g.id + '">' + esc(reqPageLabel(g)) + '</a>' +
+          (g.kind === 'load' && g.page ? ' <span class="badge">' + esc(t('req.group.load')) + '</span>' : '') +
+          (g.running ? ' <span class="badge badge--primary">' + esc(t('req.running')) + '</span>' : '') +
+          (!g.page && g.first ? '<div class="muted small">' + esc(g.first) + '</div>' : '') + '</td>' +
+        '<td class="small">' + g.count + (g.more ? '+' : '') + '</td>' +
+        '<td class="req-time ' + reqSpeed(g.busyMs) + '"><span class="req-time__bar" style="width:' + Math.max(2, Math.round((g.busyMs / top) * 100)) + '%"></span><span class="req-time__n">' + esc(reqMs(g.busyMs)) + '</span></td>' +
+        '<td class="small nowrap">' + esc(reqMs(g.spanMs)) + '</td>' +
+        '<td class="small nowrap">' + (g.slowest ? '<a href="#requests?id=' + g.slowest.id + '" title="' + esc(g.slowest.method + ' ' + g.slowest.path) + '">' + esc(reqMs(g.slowest.ms)) + '</a>' : '—') + '</td>' +
+        '<td class="small nowrap">' + esc(fmtLogSize(g.bytes)) + '</td>' +
+        '<td class="small">' + (g.errors ? '<span class="req-error">' + g.errors + '</span>' : '0') + '</td></tr>';
+    }).join('');
+  }
+  // A page view: its requests on one timeline (from its first request), each opening its own steps
+  function reqPageView(st, id) {
+    var back = '<p><a class="back-link" href="#requests">' + icon('arrow_back') + esc(t('req.back')) + '</a></p>';
+    var pv = st.page && st.page.id === id ? st.page : null;
+    if (!pv || (!pv.data && !pv.error)) return back + spinner;
+    if (pv.error) return back + (pv.error.status === 404 ? emptyState('lan', t('req.noneTitle'), t('req.pageGone')) : errorBanner(pv.error));
+    var g = pv.data, total = Math.max(g.spanMs, 0.01);
+    var fact = function (label, value) { return '<div class="req-fact"><dt>' + esc(label) + '</dt><dd>' + value + '</dd></div>'; };
+    var rows = g.requests.map(function (r) {
+      var left = (r.start / total) * 100, width = Math.max(0.4, (r.ms / total) * 100);
+      return '<tr class="req-row" data-href="#requests?id=' + r.id + '"><td class="req-path"><a href="#requests?id=' + r.id + '"><span class="req-method">' + esc(r.method) + '</span> ' + esc(r.path) + '</a>' +
+          (r.query ? '<div class="muted small req-query">?' + esc(r.query) + '</div>' : '') + '</td>' +
+        '<td>' + reqStatusBadge(r) + '</td>' +
+        '<td class="req-step__track"><span class="req-step__bar ' + reqSpeed(r.ms) + '" style="left:' + left.toFixed(2) + '%;width:' + Math.min(100 - left, width).toFixed(2) + '%" title="' + esc(reqMs(r.start) + ' → ' + reqMs(r.start + r.ms)) + '"></span></td>' +
+        '<td class="small nowrap req-num">' + esc(reqMs(r.start)) + '</td>' +
+        '<td class="small nowrap req-num ' + reqSpeed(r.ms) + '">' + esc(reqMs(r.ms)) + '</td><td class="small nowrap">' + esc(fmtLogSize(r.bytes)) + '</td></tr>';
+    }).join('');
+    return back +
+      '<section class="card card--wide"><h2 class="card__title req-title">' + esc(reqPageLabel(g)) + '</h2>' +
+        '<dl class="req-facts">' +
+          fact(t('req.col.user'), g.user ? esc(g.user) : esc(t('req.signedOut'))) +
+          fact(t('req.detail.when'), esc(A().fmtDate(g.at))) +
+          fact(t('req.col.count'), esc(String(g.count)) + (g.more ? ' ' + esc(t('req.group.more', { count: g.more })) : '')) +
+          fact(t('req.col.busy'), '<strong class="' + reqSpeed(g.busyMs) + '">' + esc(reqMs(g.busyMs)) + '</strong>') +
+          fact(t('req.col.span'), esc(reqMs(g.spanMs))) +
+          fact(t('req.col.max'), g.slowest ? '<a href="#requests?id=' + g.slowest.id + '">' + esc(reqMs(g.slowest.ms) + ' · ' + g.slowest.method + ' ' + g.slowest.path) + '</a>' : '—') +
+          fact(t('req.col.size'), esc(fmtLogSize(g.bytes))) +
+          fact(t('req.col.errors'), g.errors ? '<span class="req-error">' + g.errors + '</span>' : '0') +
+        '</dl></section>' +
+      '<section class="card card--wide"><h2 class="card__title">' + esc(t('req.group.requests')) + '</h2><p class="field__help">' + esc(t('req.group.help')) + '</p>' +
+        '<div class="table-wrap"><table class="table req-steps req-page-steps"><thead><tr><th>' + esc(t('req.col.request')) + '</th><th>' + esc(t('req.col.answer')) + '</th>' +
+          '<th class="req-step__track">' + esc(t('req.col.timeline', { ms: reqMs(total) })) + '</th><th>' + esc(t('req.col.began')) + '</th><th>' + esc(t('req.col.time')) + '</th><th>' + esc(t('req.col.size')) + '</th></tr></thead><tbody>' +
+          rows + '</tbody></table></div></section>';
   }
   function reqList(st) {
     var d = st.data;
@@ -5077,6 +5133,13 @@
     var items = d.items.concat(st.older);
     var routeNote = st.f.route ? '<p class="notice">' + esc(t('req.onlyRoute', { route: st.f.route })) + ' <a href="#requests">' + esc(t('req.showAll')) + '</a></p>' : '';
     if (!items.length) return head + reqStats(d) + routeNote + emptyState('lan', t('req.noneTitle'), t('req.none'));
+    if (d.grouped) {
+      return head + reqStats(d) + routeNote +
+        '<p class="muted small">' + esc(t('req.pagesMatched', { shown: items.length, count: d.matched })) + ' ' + esc(t('req.groupHelp')) + '</p>' +
+        '<div class="table-wrap"><table class="table req-table"><thead><tr>' + ['when', 'user', 'page', 'count', 'busy', 'span', 'max', 'size', 'errors'].map(function (c) { return '<th>' + esc(t('req.col.' + c)) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        reqGroupRows(items) + '</tbody></table></div>' +
+        (items.length < d.matched ? '<p><button class="btn btn--outline btn--pill" data-lib="req-more" data-id="' + items.length + '">' + esc(t('req.morePages')) + '</button></p>' : '');
+    }
     var cols = ['when', 'user', 'request', 'answer', 'time', 'first', 'size', 'steps'];
     return head + reqStats(d) + routeNote +
       '<p class="muted small">' + esc(t('req.matched', { shown: items.length, count: d.matched })) + '</p>' +
@@ -5100,7 +5163,7 @@
   }
   function stepLabel(name) { return name === 'request' || name === '\u0000root' ? t('req.rootSelf') : name; }
   function reqDetail(st, id) {
-    var back = '<p><a href="#requests">' + icon('arrow_back') + esc(t('req.back')) + '</a></p>';
+    var back = '<p><a class="back-link" href="#requests">' + icon('arrow_back') + esc(t('req.back')) + '</a></p>';
     var dv = st.detail && st.detail.id === id ? st.detail : null;
     if (!dv) return back + spinner;
     if (dv.error) return back + (dv.error.status === 404 ? emptyState('lan', t('req.noneTitle'), t('req.gone')) : errorBanner(dv.error));
@@ -5117,6 +5180,7 @@
       fact(t('req.detail.inFlight'), esc(String(r.inFlight))) +
       fact(t('req.detail.lag'), '<span class="' + (r.lagMs >= 200 ? 'req-lag--high' : '') + '">' + esc(reqMs(r.lagMs)) + '</span>') +
       fact(t('req.detail.route'), '<a href="#requests?route=' + encodeURIComponent(r.route) + '">' + esc(r.route) + '</a>') +
+      (r.groupInfo ? fact(t('req.detail.group'), '<a href="#requests?page=' + r.groupInfo.id + '">' + esc(reqPageLabel(r.groupInfo)) + '</a> <span class="muted small">' + esc(t('req.group.count', { count: r.groupInfo.count })) + '</span>') : '') +
       (r.error ? fact(t('req.detail.error'), '<span class="req-error">' + esc(r.error) + '</span>') : '') + '</dl>';
     var rows = reqFlatten(root, 0, [], st.hideSmall).map(function (x) {
       var n = x.n, left = (n.start / total) * 100, width = Math.max(0.4, ((n.end - n.start) / total) * 100);
@@ -5180,6 +5244,8 @@
       var head = '<h1 class="page-title">' + esc(t('nav.processes')) + '</h1>' + procTabs('requests', 0) +
         '<p class="page-lead">' + esc(t('req.intro', { size: (st.data && st.data.size) || 2000 })) + '</p>';
       if (id) return head + reqDetail(st, id);
+      var pageId = Number(route.query.get('page')) || 0;
+      if (pageId) return head + reqPageView(st, pageId);
       return head + reqTabs(view) + (view === 'routes' ? reqRoutes(st, st.data) : reqList(st));
     },
     mount: function (el) {
@@ -5198,25 +5264,30 @@
       if (live) live.addEventListener('change', function () { st.live = live.checked; reload(); });
       var hide = $('#req-hide-small', el);
       if (hide) hide.addEventListener('change', function () { st.hideSmall = hide.checked; A().renderPage(); });
-      // (a row opens its request; its link and text selection still work)
+      var grouped = $('#req-grouped', el);
+      if (grouped) grouped.addEventListener('change', function () { st.grouped = grouped.checked; st.data = null; reload(); A().renderPage(); });
+      // (a row opens its request or page; its links and text selection still work)
       Array.prototype.forEach.call(el.querySelectorAll('.req-row'), function (tr) {
         tr.addEventListener('click', function (e) {
           if (e.target.closest('a') || String(window.getSelection() || '')) return;
-          location.hash = '#requests?id=' + tr.getAttribute('data-req');
+          location.hash = tr.getAttribute('data-href');
         });
       });
     },
     enter: function (route, refresh) {
-      var st = reqState(), id = Number(route.query.get('id')) || 0, view = route.query.get('view') === 'routes' ? 'routes' : 'list';
+      var st = reqState(), id = Number(route.query.get('id')) || 0, pageId = Number(route.query.get('page')) || 0, view = route.query.get('view') === 'routes' ? 'routes' : 'list';
       clearTimeout(st.timer);
-      if (!id) st.f.route = route.query.get('route') || '';
+      if (!id && !pageId) st.f.route = route.query.get('route') || '';
       var f = st.f;
       var work;
       if (id) {
         if (!st.detail || st.detail.id !== id) st.detail = { id: id };
         work = api('GET', '/api/requests/' + id).then(function (r) { st.detail = { id: id, data: r.request }; }, function (e) { st.detail = { id: id, error: e }; });
+      } else if (pageId) {
+        if (!st.page || st.page.id !== pageId) st.page = { id: pageId };
+        work = api('GET', '/api/requests/pages/' + pageId).then(function (r) { st.page = { id: pageId, data: r.page }; }, function (e) { st.page = { id: pageId, error: e }; });
       } else {
-        var listQ = api('GET', '/api/requests?' + Store.qs({ q: f.q || undefined, user: f.user || undefined, kind: f.kind || undefined, status: f.status || undefined, min: f.min || undefined, sort: f.sort !== 'recent' ? f.sort : undefined, route: f.route || undefined, limit: 200 }))
+        var listQ = api('GET', '/api/requests?' + Store.qs({ q: f.q || undefined, user: f.user || undefined, kind: f.kind || undefined, status: f.status || undefined, min: f.min || undefined, sort: f.sort !== 'recent' ? f.sort : undefined, route: f.route || undefined, group: st.grouped ? 1 : undefined, limit: 200 }))
           .then(function (r) { st.data = r; st.error = null; }, function (e) { st.error = e; });
         var routesQ = view === 'routes' ? api('GET', '/api/requests/routes?' + Store.qs({ sort: st.routeSort })).then(function (r) { st.routes = r; }, function (e) { st.error = e; }) : null;
         work = Promise.all([listQ, routesQ]);
@@ -5226,8 +5297,9 @@
         // (a live refresh doesn't redraw under an open menu or selected text; the next one does)
         var busy = refresh === true && (/^SELECT$/.test((document.activeElement || {}).tagName) || String(window.getSelection() || ''));
         if (!busy) A().renderPage();
-        var running = id && st.detail && st.detail.data && st.detail.data.running;
-        if ((st.live && !id && !st.older.length) || running) st.timer = Store.later(function () { if (location.hash === route.hash) requestsPage.enter(route, true); }, 3000);
+        // (live: the lists, and a page whose requests are still coming — a page being looked at)
+        var running = (id && st.detail && st.detail.data && st.detail.data.running) || (pageId && st.live && st.page && st.page.data);
+        if ((st.live && !id && !pageId && !st.older.length) || running) st.timer = Store.later(function () { if (location.hash === route.hash) requestsPage.enter(route, true); }, 3000);
       });
     }
   };
@@ -6115,9 +6187,12 @@
         return api('POST', '/api/requests/recording', { on: id === 'on' }).then(function () { requestsPage.enter(A().parseRoute()); }, function (e) { btn.disabled = false; fail(e); });
       case 'req-route-open': { var ro = reqState(); ro.open[id] = !ro.open[id]; A().renderPage(); return; }
       case 'req-more': {
-        var rq = reqState(), f = rq.f;
+        var rq = reqState(), f = rq.f, shownN = rq.data.items.length + rq.older.length;
         btn.disabled = true;
-        return api('GET', '/api/requests?' + Store.qs({ q: f.q || undefined, user: f.user || undefined, kind: f.kind || undefined, status: f.status || undefined, min: f.min || undefined, route: f.route || undefined, sort: f.sort !== 'recent' ? f.sort : undefined, before: f.sort === 'slowest' ? undefined : id, limit: 200 }))
+        // (newest requests: older than the last shown; pages, or slowest first: after the ones shown)
+        var byOffset = rq.grouped || f.sort === 'slowest';
+        return api('GET', '/api/requests?' + Store.qs({ q: f.q || undefined, user: f.user || undefined, kind: f.kind || undefined, status: f.status || undefined, min: f.min || undefined, route: f.route || undefined, sort: f.sort !== 'recent' ? f.sort : undefined,
+          group: rq.grouped ? 1 : undefined, before: byOffset ? undefined : id, offset: byOffset ? shownN : undefined, limit: 200 }))
           .then(function (r) {
             // (older ones: the list stops refreshing by itself while they're shown — Live starts it again)
             var have = {}; rq.data.items.concat(rq.older).forEach(function (x) { have[x.id] = true; });

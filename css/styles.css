@@ -983,6 +983,10 @@ p.merge-group__cmp { flex-direction: row; align-items: center; gap: 6px; }
 .task-console__text { margin: 0; padding: .6rem .75rem; max-height: 320px; overflow: auto; background: #111; color: #d7d7d7; font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-console__text--tall { max-height: 70vh; border-radius: 8px; margin-top: .75rem; }
 .task-table td, .logs-table td { vertical-align: top; }
+/* A "back to the list" link: its arrow on the text's line */
+.back-link { display: inline-flex; align-items: center; gap: 4px; }
+.back-link [data-icon] { display: inline-flex; flex: none; }
+.back-link svg { width: 18px; height: 18px; fill: currentColor; }
 /* Processes → Requests */
 .req-views { margin-bottom: 12px; }
 .req-toolbar { flex-wrap: wrap; }
@@ -1015,6 +1019,11 @@ strong.req-slow, strong.req-mid, td.req-slow, td.req-mid { color: var(--req-c); 
 .req-steps th:nth-child(4) { width: 6em; }
 .req-steps td { vertical-align: top; }
 .req-step__name { word-break: break-word; }
+.req-page-steps { min-width: 760px; }
+.req-page-steps th:first-child { width: 32%; }
+.req-page-steps th:nth-child(2) { width: 6em; }
+.req-page-steps th:nth-child(3) { width: auto; }
+.req-page-steps th:nth-child(4), .req-page-steps th:nth-child(5), .req-page-steps th:nth-child(6) { width: 6.5em; }
 .req-step--root .req-step__label { font-weight: 600; }
 .req-num { font-variant-numeric: tabular-nums; }
 .req-step__track { position: relative; }

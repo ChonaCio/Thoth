@@ -220,7 +220,12 @@ ones that ended lately their result.
 
 **Requests tab (Processes page).** Every request made to the server, by any user, newest first: when, who (or "not
 signed in"), the address, the answer, how long it took, when the answer began (first byte), how much was sent and
-how many steps it had. Filters: text in the address or user, user, API or app files, kind of answer (success,
+how many steps it had. By default they're **grouped by page** (*Group by page*, on): one row per page looked at —
+its address in the app (`#series/…`), or *Opening the app* — with every request it made, its covers and thumbnails
+and the app's own files included (the app tells the server which page it is on; a browser's other requests go with
+the page it shows), how long the server was busy for it, from its first request to its last, the slowest and the
+size. Opening a page shows its requests on one timeline, each opening its own steps; a request's page says which
+page it was *Part of*. Filters: text in the address or user, user, API or app files, kind of answer (success,
 refused, server error, cut off…), at least a duration; newest or slowest first; *Live* (every 3 s); *Pause
 recording*, *Clear*. At the top: the average, 95% and slowest of what's kept, and how long the server was
 **blocked** (busy with one thing while every other request waited). Opening a request shows **its steps** as a
