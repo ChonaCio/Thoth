@@ -5597,14 +5597,25 @@
   function deleteWork(id) {
     var d = cache.series[id];
     if (!d || !d.series) return;
+    // (the download jobs that keep it up to date: it can be taken out of them too)
+    return api('GET', '/api/series/' + id + '/download-jobs').then(function (r) { deleteWorkForm(id, d, r); }, function () { deleteWorkForm(id, d, null); });
+  }
+  function deleteWorkForm(id, d, jobs) {
     var s = d.series, title = s.title, versions = (d.editions || []).length;
+    var names = function (list) {
+      var seen = {}, out = [];
+      (list || []).forEach(function (j) { if (!seen[j.jobId]) { seen[j.jobId] = 1; out.push(j.name); } });
+      return out;
+    };
+    var jobNames = names(jobs && (versions > 1 ? jobs.work : jobs.version));
     var fields = [
       { name: 'mode', label: t('del.how'), type: 'select', value: 'hide',
         options: [{ value: 'hide', label: t('del.modeHide') }, { value: 'files', label: t('del.modeFiles') }] }
     ];
     if (versions > 1) fields.push({ name: 'scope', label: t('del.scope'), type: 'select', value: 'version',
       options: [{ value: 'version', label: t('del.scopeVersion', { version: editionLabel(s.edition) }) }, { value: 'work', label: t('del.scopeWork', { count: versions }) }] });
-    fields.push({ name: 'confirm', label: t('del.confirmLabel', { title: title }), placeholder: title, help: t('del.filesWarning'), showWhen: { field: 'mode', value: 'files' } });
+    fields.push({ name: 'confirm', label: t('del.confirmLabel', { title: title }), placeholder: title, help: t('del.filesWarning') + (jobNames.length ? ' ' + t('del.redownloadNote') : ''), showWhen: { field: 'mode', value: 'files' } });
+    if (jobNames.length) fields.push({ name: 'unfollow', type: 'checkbox', value: false, label: t('del.unfollow', { jobs: jobNames.join(', ') }), help: t('del.unfollowHelp') });
     openForm({
       title: t('del.title', { title: title }),
       submitLabel: t('del.button'),
@@ -5612,10 +5623,11 @@
       fields: fields,
       onSubmit: function (v) {
         if (v.mode === 'files' && v.confirm.trim().toLowerCase() !== title.trim().toLowerCase()) return Promise.reject({ code: 'confirmMismatch' });
-        return api('POST', '/api/series/' + id + '/delete', { mode: v.mode, scope: v.scope || 'version', confirm: v.confirm }).then(function (r) {
+        return api('POST', '/api/series/' + id + '/delete', { mode: v.mode, scope: v.scope || 'version', confirm: v.confirm, unfollow: Boolean(v.unfollow) }).then(function (r) {
+          var out = r.unfollowed && r.unfollowed.length ? ' ' + t('del.unfollowed', { count: names(r.unfollowed).length }) : '';
           if (r.failed && r.failed.length) {
-            A().toast(t('del.someFailed', { count: r.failed.length, error: r.failed[0].error }));
-          } else A().toast(t(v.mode === 'files' ? 'del.filesDone' : 'del.hidden', { title: title }));
+            A().toast(t('del.someFailed', { count: r.failed.length, error: r.failed[0].error }) + out);
+          } else A().toast(t(v.mode === 'files' ? 'del.filesDone' : 'del.hidden', { title: title }) + out);
           invalidate(); markStale(cache.series); A().refreshLibraries();
           if (r.failed && r.failed.length && r.deletedWorks === 0) return refreshCurrent();
           location.hash = '#library/' + s.libraryId;

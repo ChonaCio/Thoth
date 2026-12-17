@@ -250,7 +250,10 @@ function chapterFileName(c) {
 // Where a version of a work goes in the library: its series' folder when the library has it, else a new folder
 // named after it ("Title", "Title (Colored)")
 // (light: the folder and work only, not the chapters it has)
-function targetOf(job, unit, edition, { light = false } = {}) {
+// workKey + state (optional): with no library match, the folder where this job's downloaded chapters of that version
+// are now — a work merged into another (File management → Merge) keeps getting its chapters there, whatever title
+// the kept work has, instead of a new folder named after the site's title
+function targetOf(job, unit, edition, { light = false, workKey = null, state = null } = {}) {
   const lib = db.libraries[job.libraryId];
   // The library's work only when it's this version: a version set by hand (one site's entry made Colored) is matched
   // to the work as a whole, whose folder is the Regular one's — that version gets its own folder, or its own work
@@ -259,6 +262,11 @@ function targetOf(job, unit, edition, { light = false } = {}) {
   const sameEd = x => x && x.libraryId === job.libraryId && !x.oneshot && x.relPath != null && String(store.seriesMeta(x).edition || 'base') === ed;
   let s = unit.inLibrary && db.series[unit.inLibrary.seriesId];
   if (s && !sameEd(s)) s = (worksByKey().get(s.libraryId + '\0' + store.seriesMeta(s).workKey) || []).find(sameEd) || null;
+  if (!s && workKey) {
+    // (not a library work an administrator said isn't this one: "Not this work")
+    const keys = (unit.sources || []).map(x => x.key);
+    s = downloadedInto(job, workKey, ed, state, x => sameEd(x) && !(x.catalogUnmatched || []).some(k => keys.includes(k)));
+  }
   if (s && sameEd(s) && light) return { folder: path.join(lib.root, s.relPath), have: null, seriesId: s.id };
   if (!s && light) return { folder: path.join(lib.root, workFolderName(unit.title, edition)), have: null, seriesId: null };
   if (s && sameEd(s)) {
@@ -270,6 +278,27 @@ function targetOf(job, unit, edition, { light = false } = {}) {
   const folder = path.join(lib.root, workFolderName(unit.title, edition)); // (the same rule as File management → Folders)
   return { folder, have: onDisk(folder), seriesId: null };
 }
+// The library work (of this version) whose folder holds the most of this job's downloaded chapters of a work's
+// version, as the job's records say where they are now (renamedFiles keeps them up to date when files move), or null
+function downloadedInto(job, workKey, ed, state, ok) {
+  const lib = db.libraries[job.libraryId];
+  if (!lib) return null;
+  const st = state || readState(job.id);
+  const prefix = workKey + '|' + ed + '|';
+  const count = new Map();
+  for (const [k, c] of Object.entries(st.chapters || {})) {
+    if (!k.startsWith(prefix) || !c || c.status !== 'done' || !c.file) continue;
+    const dir = path.dirname(path.resolve(c.file));
+    count.set(dir, (count.get(dir) || 0) + 1);
+  }
+  if (!count.size) return null;
+  const norm = p => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  const byFolder = new Map();
+  for (const x of Object.values(db.series)) if (ok(x)) byFolder.set(norm(path.join(lib.root, x.relPath)), x);
+  let best = null, most = 0;
+  for (const [dir, n] of count) { const x = byFolder.get(norm(dir)); if (x && n > most) { best = x; most = n; } }
+  return best;
+}
 // A version downloaded into a library work's folder is that catalog work: its sites' entries are matched with the
 // library work as by hand (Catalog → Library matches), so the catalog doesn't take other works for it by a title
 // they share. Not where an administrator said otherwise: "Not this work" for that pair, or an entry matched by hand
@@ -278,7 +307,8 @@ function tieDownloaded(job) {
   const lib = db.libraries[job.libraryId];
   if (!lib) return 0;
   // (the versions with chapters downloaded: chapter keys are "work|version|number")
-  const done = new Set(Object.entries(readState(job.id).chapters || {}).filter(([, c]) => c && c.status === 'done').map(([k]) => k.split('|').slice(0, 2).join('|')));
+  const state = readState(job.id);
+  const done = new Set(Object.entries(state.chapters || {}).filter(([, c]) => c && c.status === 'done').map(([k]) => k.split('|').slice(0, 2).join('|')));
   if (!done.size) return 0;
   const norm = p => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
   const byFolder = new Map(), handTo = new Map();
@@ -291,7 +321,7 @@ function tieDownloaded(job) {
     if (!w.item) continue;
     for (const v of versionsOf(job, w.item)) {
       if (!done.has(w.key + '|' + v.edition)) continue;
-      let target; try { target = targetOf(job, v.item, v.edition, { light: true }); } catch { continue; }
+      let target; try { target = targetOf(job, v.item, v.edition, { light: true, workKey: w.key, state }); } catch { continue; }
       const s = byFolder.get(norm(target.folder));
       if (!s) continue;
       const keys = (v.item.sources || []).map(x => x.key), no = new Set(s.catalogUnmatched || []);
@@ -354,7 +384,7 @@ const chapterKey = (workKey, edition, c) => `${workKey}|${edition}|${numText(c.n
 function versionChapters(job, w, v, state) {
   const d = catalog.detail(v.item.key);
   const order = job.sourceOrder;
-  const target = targetOf(job, v.item, v.edition);
+  const target = targetOf(job, v.item, v.edition, { workKey: w.key, state });
   const out = [];
   for (const c of d.allChapters) {
     const x = parseFloat(c.n);
@@ -415,7 +445,7 @@ function plan(job, { full = false, only = null, covers = null, coversOnly = fals
     if (!w.item || (w.blacklisted && !coversOnly)) continue;
     for (const v of versionsOf(job, w.item)) {
       if (coversOnly) {
-        let target; try { target = targetOf(job, v.item, v.edition); } catch { continue; }
+        let target; try { target = targetOf(job, v.item, v.edition, { workKey: w.key, state }); } catch { continue; }
         if (covers.some(x => x.folder === target.folder) || !fs.existsSync(target.folder) || hasCoverFile(target.folder)) continue;
         const e = coverEntry(job, w, v, target);
         if (e) covers.push(e);
@@ -815,6 +845,49 @@ function renamedFiles(moves) {
   }
   return n;
 }
+// Book files deleted from the library (a work deleted with its files): the jobs forget they downloaded them, so the
+// next run downloads those chapters again (a full pass would; a usual run only gets chapters not downloaded yet).
+// paths: absolute paths → how many records were forgotten. (A job downloading now is left alone: its run saves its
+// own records, and the chapters' files are looked for on disk anyway.)
+function forgetFiles(paths) {
+  const norm = p => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  const gone = new Set([...paths].map(norm));
+  let n = 0;
+  if (!gone.size) return 0;
+  for (const j of Object.values(db.downloadJobs)) {
+    if (liveRun(j.id)) continue;
+    const state = readState(j.id);
+    let changed = false;
+    for (const [k, c] of Object.entries(state.chapters || {})) {
+      if (c && c.file && gone.has(norm(c.file))) { delete state.chapters[k]; changed = true; n++; }
+    }
+    if (changed) fs.writeFileSync(path.join(jobDir(j.id), 'state.json'), JSON.stringify(state));
+  }
+  return n;
+}
+// The download jobs that keep these library works (series ids: a work and its versions) up to date: a job's work
+// whose version is downloaded into one of their folders → [{ jobId, name, key (the job's work), title, auto }]
+function jobsOfSeries(ids) {
+  const want = new Set(ids), out = [];
+  if (!want.size) return out;
+  // (only catalog works that may be these: matched with them, or with chapters downloaded into their folders)
+  const norm = p => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  const folders = new Set();
+  for (const id of want) { const s = db.series[id], lib = s && db.libraries[s.libraryId]; if (lib && s.relPath != null) folders.add(norm(path.join(lib.root, s.relPath))); }
+  const maybe = new Set(catalog.worksForSeries([...want]).map(x => x.key));
+  for (const j of Object.values(db.downloadJobs)) {
+    if (!db.libraries[j.libraryId]) continue;
+    const state = readState(j.id);
+    const here = new Set();
+    for (const [k, c] of Object.entries(state.chapters || {})) if (c && c.status === 'done' && c.file && folders.has(norm(path.dirname(c.file)))) here.add(k.split('|')[0]);
+    for (const w of jobWorks(j)) {
+      if (!w.item || !(maybe.has(w.item.key) || maybe.has(w.key) || here.has(w.key))) continue;
+      const hit = versionsOf(j, w.item).some(v => { try { const t = targetOf(j, v.item, v.edition, { light: true, workKey: w.key, state }); return t.seriesId && want.has(t.seriesId); } catch { return false; } });
+      if (hit) out.push({ jobId: j.id, name: j.name, key: w.key, title: w.title, auto: w.auto });
+    }
+  }
+  return out;
+}
 // Catalog work key → the jobs it's in ([{ id, name }]), for the catalog's marks; built once per data version
 let jobIndexMemo = { ver: null, map: null };
 function jobIndex() {
@@ -852,5 +925,5 @@ function info() {
     next: next ? { jobId: next.id, name: next.name, at: next.nextRunAt } : null };
 }
 
-module.exports = { splitChapters, statusOf, renamedFiles, list, get, createJob, updateJob, removeJob, addWorks, removeWork, restoreExcluded, workChapters, retry, recheck, run, stop, start, pump, plan, planFor, jobsOfWork, info, markItems, jobIndex,
+module.exports = { splitChapters, statusOf, renamedFiles, forgetFiles, jobsOfSeries, list, get, createJob, updateJob, removeJob, addWorks, removeWork, restoreExcluded, workChapters, retry, recheck, run, stop, start, pump, plan, planFor, jobsOfWork, info, markItems, jobIndex,
   nextRun, cleanSchedule, chapterFileName, VERSIONS };

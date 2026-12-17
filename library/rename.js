@@ -476,7 +476,18 @@ async function runMergeJob(job) {
   // main version) brings its other versions along; a version the kept work hasn't got gets its own folder next to
   // the kept work's ("Title (Colored)", the downloads' naming). A version of the kept work itself is left as it is.
   const owner = store.workOwnerId(t);
-  const edOf = x => store.seriesMeta(x).edition || 'base';
+  // A work's version: as the library sees it, else a version word at the end of its folder name or title with no
+  // brackets ("Realm Colored", "Realm Raw": the library groups versions by bracketed markers only, so such a folder is
+  // a work of its own) — merged in as that version, never into the Regular folder, where its chapters would pass for
+  // repeats of the Regular ones and be deleted with its folder. (An edition set by hand wins.)
+  const bareEd = x => {
+    if ((x.overrides || {}).edition) return null;
+    const pt = require('./titles').parseTitle;
+    for (const n of [path.basename(String(x.relPath || x.name || '')), store.seriesMeta(x).title]) { const e = n && pt(n, { bare: true, noise: false }).edition; if (e) return e; }
+    return null;
+  };
+  const edOf = x => { const e = store.seriesMeta(x).edition || 'base'; return e !== 'base' ? e : bareEd(x) || 'base'; };
+  const nameEd = x => { const e = folderEdition(x); return e !== 'base' ? e : bareEd(x) || 'base'; };
   for (const s of srcs.slice()) {
     if (store.workOwnerId(s) !== s.id) continue; // (a version picked alone: just that one)
     for (const x of Object.values(db.series)) if (x !== s && x !== t && !x.hidden && store.workOwnerId(x) === s.id && !srcs.includes(x)) srcs.push(x);
@@ -490,13 +501,16 @@ async function runMergeJob(job) {
     const ed = edOf(s);
     let d = ed === tEd ? t : siblings.find(x => edOf(x) === ed) || null;
     if (!d) {
-      const rel = path.join(path.dirname(t.relPath), workFolderName(baseName(t), folderEdition(s)));
+      const rel = path.join(path.dirname(t.relPath), workFolderName(baseName(t), nameEd(s)));
       const id = store.stableId(tLib.id, 'series', rel);
       d = db.series[id] || created.get(id) || null;
+      // (never the kept work's own folder, or another version's: a version of its own goes to a folder of its own)
+      if (d && (d === t || edOf(d) !== ed)) { if (job.task) job.task.log('version folder taken by another version, left as it is:', s.relPath); destOf.delete(s.id); continue; }
       if (!d) {
         const now = new Date().toISOString();
         d = { id, libraryId: tLib.id, relPath: rel, name: path.basename(rel), oneshot: false, meta: {}, overrides: {}, created: now, updated: now };
         if (s.overrides && s.overrides.edition) d.overrides.edition = s.overrides.edition;
+        else if (store.seriesMeta(d).edition !== ed && store.EDITIONS.includes(ed)) d.overrides.edition = ed; // (the folder's name doesn't say it)
         created.set(id, d);
       }
     }
@@ -507,7 +521,7 @@ async function runMergeJob(job) {
   if (leftAlone.length && job.task) job.task.log('left as they are (versions of the kept work):', leftAlone.map(s => s.relPath).join(' | '));
   srcs = srcs.filter(s => destOf.has(s.id));
   job.versions = srcs.filter(s => destOf.get(s.id) !== t).map(s => ({ from: sep(s.relPath || s.name).join('/'), to: sep(destOf.get(s.id).relPath).join('/') }));
-  // The sites' entries matched with the works merged away (by a link, or by hand): matched with where their chapters
+  // The sites' entries matched with the works merged away (by a link, by hand or by a title): matched with where their chapters
   // go from now on, so the catalog and the download jobs still know the work is in the library
   let carried = new Map();
   try { carried = require('./catalog').entriesMatchedTo(srcs.map(s => s.id)); } catch (e) { console.error('[library] catalog matches before merging:', e.message); }
@@ -660,7 +674,7 @@ async function runMergeJob(job) {
     delete db.series[a.s.id];
   }
   removeBooks(gone);
-  // The catalog's matches of the works merged away (by a link, or by hand) go to where their chapters went; their
+  // The catalog's matches of the works merged away (by a link, by hand or by a title) go to where their chapters went; their
   // "Not this work" marks too
   let carriedN = 0;
   for (const s of srcs) {

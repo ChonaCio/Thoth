@@ -850,14 +850,16 @@ function libraryMatch(w) {
 }
 // What a work's type says: a novel (true), a comic (false), or nothing (null)
 const kindIsNovel = type => (!type ? null : /novel/i.test(String(type)));
-// The sites' entries matched with these library works by a link or by hand (not by title): seriesId → [entry key].
-// Merging works by hand (File management → Merge) hands them to the kept work, so its matches and downloads carry on.
+// The sites' entries matched with these library works (by a link, by hand, or by one of their titles):
+// seriesId → [entry key]. Merging works by hand (File management → Merge) hands them to the kept work as matched by
+// hand, so its matches and downloads carry on — a work matched by a name the kept work doesn't use as its title (one
+// of a work's many names) would otherwise be lost, and its download job would make a new folder for it.
 function entriesMatchedTo(ids) {
   const want = new Set(ids), out = new Map();
   if (!want.size) return out;
   for (const w of allWorks()) {
     const m = libraryMatch(w);
-    if (!m || m.by === 'title' || !want.has(m.seriesId)) continue;
+    if (!m || !want.has(m.seriesId)) continue;
     if (!out.has(m.seriesId)) out.set(m.seriesId, []);
     out.get(m.seriesId).push(w.key);
   }

@@ -75,7 +75,9 @@ No dependencies — plain HTML/CSS/JS plus a small Node server (Node.js 18+).
   files untouched, stays hidden after scans; *Hidden works* on the library page lists them with *Restore*) or
   **delete its files** from the disk (physical: type the title to confirm; the work's folder goes too if it's
   left empty; files the server can't delete — read-only mounts, no permission — are reported and kept). With
-  several versions you choose this version or all of them.
+  several versions you choose this version or all of them. When download jobs keep the work up to date, the
+  dialog names them and offers **Also take it out of the download jobs that keep it updated**; otherwise a work
+  deleted with its files is downloaded again, whole, on those jobs' next run (they forget the chapters deleted).
 - **Going back** (browser Back or the back link) returns to exactly where you were: same scroll position, the
   same works loaded with *Load more*, same search, order and filters.
 - **Layout**: pages use the whole width. Tiles fill each row exactly: the number of columns follows the screen
@@ -564,8 +566,12 @@ library folder, nor a folder that holds the kept work). **Versions stay apart:**
 the kept work's folder of the same version (Regular into Regular, Colored into Colored…), so they're never taken
 for repeats of another version's. A work picked as a whole brings its other versions along; a version the kept
 work hasn't got gets its own folder next to it (`Title (Colored)`, with the merged folder's `cover.*`). A version
-of the kept work itself picked into the merge is left as it is. The merged works' catalog matches (by link or by
-hand) and the download jobs' records follow the chapters, so downloads still know what the library has. It **suggests** merges when the
+of the kept work itself picked into the merge is left as it is. A folder named with a bare version word (`Title
+Colored`, `Title Raw`: a work of its own for the library, which only reads versions in brackets) is merged in as
+that version too. The merged works' catalog matches (by link, by hand or by any of their titles — the kept work
+keeps one title, the others become alternative titles) and the download jobs' records follow the chapters, so
+downloads keep going to the kept work's folders (a job also finds the folder its chapters were downloaded into
+when nothing else matches). It **suggests** merges when the
 metadata says two works are the same: matched to the same entry of a metadata site, sharing a link, or sharing
 a title (main or alternative). Different versions (Colored, Raw…) are never suggested: they're already shown
 as versions of one work. *Not the same* hides a suggestion for good. *Merge works by hand* finds any works by

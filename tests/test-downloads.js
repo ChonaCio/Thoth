@@ -354,6 +354,56 @@ const finished = async id => until(async () => { const j = (await call('GET', `/
     await call('DELETE', `/api/downloads/jobs/${mj.id}`);
   }
 
+  // ---- a work matched by title only, merged into a work with another name (that has its own catalog match): its
+  // download job keeps downloading into the kept work. Then deleting the kept work: with its files, downloaded again;
+  // taken out of its jobs, not ----
+  {
+    WORKS.a['deep-lake'] = { title: 'Deep Lake', chapters: [1, 2, 3], premium: [] };
+    WORKS.a['abyss-lake'] = { title: 'Abyss Lake', chapters: [1], premium: [] };
+    const deepDir = path.join(MEDIA, 'Deep Lake'), abyssDir = path.join(MEDIA, 'Abyss Lake');
+    fs.mkdirSync(deepDir); fs.mkdirSync(abyssDir);
+    fs.writeFileSync(path.join(deepDir, 'Chapter 1.cbz'), makeZip([['p.png', png(120, 160, [9, 9, 90], 31)]]));
+    fs.writeFileSync(path.join(abyssDir, 'Chapter 1.cbz'), makeZip([['p.png', png(120, 160, [9, 9, 91], 32)]]));
+    await call('POST', `/api/libraries/${L}/scan`, {});
+    await call('POST', `/api/catalog/sources/${A.id}/crawl`, { mode: 'full' }); await crawled(A.id);
+    const deepW = await until(async () => (await call('GET', '/api/files/works?q=deep%20lake')).data.works[0], 30000);
+    const abyssW = await until(async () => (await call('GET', '/api/files/works?q=abyss%20lake')).data.works[0], 30000);
+    const deepKey = (await until(async () => (await call('GET', '/api/catalog?q=deep%20lake')).data.items[0])).key;
+    const abyssKey = (await until(async () => (await call('GET', '/api/catalog?q=abyss%20lake')).data.items[0])).key;
+    await call('POST', '/api/catalog/matches', { key: abyssKey, series: abyssW.id }); // (the kept work: tied to its own catalog work)
+    const deepIt = await until(async () => { const i = (await call('GET', '/api/catalog?q=deep%20lake')).data.items[0]; return i && i.inLibrary && i; });
+    ok(deepIt.inLibrary.seriesId === deepW.id && deepIt.inLibrary.by === 'title', `before: "Deep Lake" is matched with its library work by title (${JSON.stringify(deepIt.inLibrary)})`);
+    const mg = (await call('POST', '/api/files/merge?wait=1', { target: abyssW.id, sources: [deepW.id], deleteSources: true })).data;
+    ok(mg.status === 'done' && !fs.existsSync(deepDir), 'merged into "Abyss Lake": the other folder deleted');
+    const now = (await call('GET', '/api/catalog?q=deep%20lake')).data.items[0];
+    ok(now.inLibrary && now.inLibrary.seriesId === abyssW.id, `the title match is kept: "Deep Lake" is matched with the kept work, whose title is another (${JSON.stringify(now.inLibrary)})`);
+    const lj = (await call('POST', '/api/downloads/jobs', { name: 'Lake', libraryId: L, sourceOrder: [A.id], works: [deepKey], schedule: { type: 'manual' } })).data.job;
+    await call('POST', `/api/downloads/jobs/${lj.id}/run`, {});
+    const l1 = await finished(lj.id);
+    const lsAbyss = () => fs.readdirSync(abyssDir).filter(f => f.endsWith('.cbz')).sort().join();
+    ok(lsAbyss() === 'Chapter 1.cbz,Chapter 2.cbz,Chapter 3.cbz' && !fs.existsSync(deepDir), `new chapters downloaded into the kept work, no new "Deep Lake" work made (${lsAbyss()}; ${l1.lastStatus})`);
+
+    // Deleting it: the jobs that keep it up to date are listed
+    await until(async () => (await call('GET', `/api/series/${abyssW.id}`)).data.books.length === 3, 30000);
+    const jobsOf = (await call('GET', `/api/series/${abyssW.id}/download-jobs`)).data;
+    ok(jobsOf.version.some(j => j.jobId === lj.id && j.key === deepKey) && jobsOf.work.some(j => j.jobId === lj.id), `the delete dialog knows the job that keeps the work up to date (${jobsOf.version.map(j => j.name).join(', ')})`);
+    const abyssTitle = (await call('GET', `/api/series/${abyssW.id}`)).data.series.title;
+    const del1 = (await call('POST', `/api/series/${abyssW.id}/delete`, { mode: 'files', scope: 'version', confirm: abyssTitle })).data;
+    ok(del1.deletedBooks === 3 && del1.redownload === 2 && !del1.unfollowed.length && (await call('GET', `/api/downloads/jobs/${lj.id}`)).data.job.worksCount === 1,
+      `deleted with its files: the job forgets the 2 chapters it had downloaded, and keeps the work (${JSON.stringify({ books: del1.deletedBooks, redownload: del1.redownload })})`);
+    await call('POST', `/api/downloads/jobs/${lj.id}/run`, {});
+    const l2 = await finished(lj.id);
+    const lsDeep = () => fs.existsSync(deepDir) ? fs.readdirSync(deepDir).filter(f => f.endsWith('.cbz')).sort().join() : '(none)';
+    ok(lsDeep() === 'Chapter 1.cbz,Chapter 2.cbz,Chapter 3.cbz', `…so its next run downloads it again, whole (${lsDeep()}; ${l2.lastStatus})`);
+    const deep2 = await until(async () => (await call('GET', '/api/files/works?q=deep%20lake')).data.works.find(w => w.books === 3), 30000);
+    const deepTitle = (await call('GET', `/api/series/${deep2.id}`)).data.series.title;
+    const del2 = (await call('POST', `/api/series/${deep2.id}/delete`, { mode: 'files', scope: 'version', confirm: deepTitle, unfollow: true })).data;
+    ok(del2.deletedBooks === 3 && del2.unfollowed.length === 1 && del2.unfollowed[0].jobId === lj.id && (await call('GET', `/api/downloads/jobs/${lj.id}`)).data.job.worksCount === 0,
+      `deleted and taken out of the job that kept it up to date (${JSON.stringify(del2.unfollowed)})`);
+    ok((await call('POST', `/api/series/${deep2.id}/delete`, { mode: 'files', confirm: 'nope', unfollow: true })).status >= 400, 'a wrong title: nothing deleted, nothing taken out');
+    await call('DELETE', `/api/downloads/jobs/${lj.id}`);
+  }
+
   // ---- editing, removing ----
   const ed = (await call('PATCH', `/api/downloads/jobs/${job.id}`, { name: 'Moon (edited)', versions: ['base', 'colored'], minChapter: 2 })).data.job;
   ok(ed.name === 'Moon (edited)' && ed.versions.join() === 'base,colored' && ed.minChapter === 2 && ed.worksCount === 1, 'a job edited (name, versions, chapter range)');

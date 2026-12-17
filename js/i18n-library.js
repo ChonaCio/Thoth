@@ -1337,6 +1337,8 @@
     'del.confirmLabel': 'Type “{title}” to confirm', 'del.filesWarning': 'The book files are deleted from the library folder, and the work’s folder too if nothing else is left in it. The server needs permission to delete them.',
     'del.hideNote': 'Hidden works disappear for everyone and stay hidden after scans. Administrators can see and restore them from the library page.',
     'del.hidden': '“{title}” hidden', 'del.filesDone': 'Files of “{title}” deleted', 'del.someFailed': '{count} files couldn’t be deleted ({error})',
+    'del.unfollow': 'Also take it out of the download jobs that keep it updated ({jobs})', 'del.unfollowHelp': 'They won’t download it again. Otherwise, deleted with its files, it’s downloaded again on the jobs’ next run.',
+    'del.redownloadNote': 'Its download jobs will download it again on their next run, unless you take it out of them below.', 'del.unfollowed': 'Taken out of {count} download job(s).',
     'del.restore': 'Restore', 'del.restored': 'Work restored', 'del.hiddenBanner': 'This work is hidden (deleted on {time} by {by}). Only administrators can see it.',
     'del.hiddenLink': 'Hidden works ({count})', 'del.hiddenTitle': 'Hidden works', 'del.hiddenIntro': 'Works deleted by hiding them. Open one to restore it.',
     'err.confirmMismatch': 'The title you typed doesn’t match.'
@@ -1353,6 +1355,8 @@
     'del.confirmLabel': 'Escribe «{title}» para confirmar', 'del.filesWarning': 'Se borran los archivos de la carpeta de la biblioteca, y la carpeta de la obra si queda vacía. El servidor necesita permiso para borrarlos.',
     'del.hideNote': 'Las obras ocultas desaparecen para todos y siguen ocultas tras los escaneos. Los administradores pueden verlas y restaurarlas desde la página de la biblioteca.',
     'del.hidden': '«{title}» oculta', 'del.filesDone': 'Archivos de «{title}» borrados', 'del.someFailed': 'No se pudieron borrar {count} archivos ({error})',
+    'del.unfollow': 'Quitarla también de las descargas que la mantienen al día ({jobs})', 'del.unfollowHelp': 'No la volverán a descargar. Si no, borrada con sus archivos, se vuelve a descargar en la siguiente ejecución de las descargas.',
+    'del.redownloadNote': 'Sus descargas la volverán a descargar en su siguiente ejecución, salvo que la quites de ellas abajo.', 'del.unfollowed': 'Quitada de {count} descarga(s).',
     'del.restore': 'Restaurar', 'del.restored': 'Obra restaurada', 'del.hiddenBanner': 'Esta obra está oculta (eliminada el {time} por {by}). Solo la ven los administradores.',
     'del.hiddenLink': 'Obras ocultas ({count})', 'del.hiddenTitle': 'Obras ocultas', 'del.hiddenIntro': 'Obras eliminadas ocultándolas. Abre una para restaurarla.',
     'err.confirmMismatch': 'El título escrito no coincide.'
@@ -1369,6 +1373,8 @@
     'del.confirmLabel': 'Tapez « {title} » pour confirmer', 'del.filesWarning': 'Les fichiers sont supprimés du dossier de la bibliothèque, ainsi que le dossier de l’œuvre s’il devient vide. Le serveur doit avoir le droit de les supprimer.',
     'del.hideNote': 'Les œuvres masquées disparaissent pour tous et le restent après les analyses. Les administrateurs peuvent les voir et les restaurer depuis la page de la bibliothèque.',
     'del.hidden': '« {title} » masquée', 'del.filesDone': 'Fichiers de « {title} » supprimés', 'del.someFailed': '{count} fichiers n’ont pas pu être supprimés ({error})',
+    'del.unfollow': 'La retirer aussi des téléchargements qui la tiennent à jour ({jobs})', 'del.unfollowHelp': 'Ils ne la téléchargeront plus. Sinon, supprimée avec ses fichiers, elle est téléchargée de nouveau à leur prochaine exécution.',
+    'del.redownloadNote': 'Ses téléchargements la téléchargeront de nouveau à leur prochaine exécution, sauf si vous l’en retirez ci-dessous.', 'del.unfollowed': 'Retirée de {count} téléchargement(s).',
     'del.restore': 'Restaurer', 'del.restored': 'Œuvre restaurée', 'del.hiddenBanner': 'Cette œuvre est masquée (supprimée le {time} par {by}). Seuls les administrateurs la voient.',
     'del.hiddenLink': 'Œuvres masquées ({count})', 'del.hiddenTitle': 'Œuvres masquées', 'del.hiddenIntro': 'Œuvres supprimées en les masquant. Ouvrez-en une pour la restaurer.',
     'err.confirmMismatch': 'Le titre saisi ne correspond pas.'
@@ -1385,6 +1391,8 @@
     'del.confirmLabel': 'Zum Bestätigen „{title}“ eingeben', 'del.filesWarning': 'Die Dateien werden aus dem Bibliotheksordner gelöscht, der Werkordner auch, wenn er danach leer ist. Der Server braucht dafür Schreibrechte.',
     'del.hideNote': 'Ausgeblendete Werke verschwinden für alle und bleiben auch nach Scans ausgeblendet. Administratoren können sie auf der Bibliotheksseite sehen und wiederherstellen.',
     'del.hidden': '„{title}“ ausgeblendet', 'del.filesDone': 'Dateien von „{title}“ gelöscht', 'del.someFailed': '{count} Dateien konnten nicht gelöscht werden ({error})',
+    'del.unfollow': 'Auch aus den Downloads entfernen, die es aktuell halten ({jobs})', 'del.unfollowHelp': 'Sie laden es nicht mehr herunter. Sonst wird es, mit seinen Dateien gelöscht, beim nächsten Lauf wieder heruntergeladen.',
+    'del.redownloadNote': 'Seine Downloads laden es beim nächsten Lauf wieder herunter, außer du entfernst es unten aus ihnen.', 'del.unfollowed': 'Aus {count} Download(s) entfernt.',
     'del.restore': 'Wiederherstellen', 'del.restored': 'Werk wiederhergestellt', 'del.hiddenBanner': 'Dieses Werk ist ausgeblendet (gelöscht am {time} von {by}). Nur Administratoren sehen es.',
     'del.hiddenLink': 'Ausgeblendete Werke ({count})', 'del.hiddenTitle': 'Ausgeblendete Werke', 'del.hiddenIntro': 'Durch Ausblenden gelöschte Werke. Öffne eines, um es wiederherzustellen.',
     'err.confirmMismatch': 'Der eingegebene Titel stimmt nicht überein.'
@@ -1401,6 +1409,8 @@
     'del.confirmLabel': 'Digite “{title}” para confirmar', 'del.filesWarning': 'Os arquivos são apagados da pasta da biblioteca, e a pasta da obra também se ficar vazia. O servidor precisa de permissão para apagá-los.',
     'del.hideNote': 'Obras ocultas somem para todos e continuam ocultas após as varreduras. Administradores podem vê-las e restaurá-las na página da biblioteca.',
     'del.hidden': '“{title}” ocultada', 'del.filesDone': 'Arquivos de “{title}” apagados', 'del.someFailed': 'Não foi possível apagar {count} arquivos ({error})',
+    'del.unfollow': 'Remover também dos downloads que a mantêm atualizada ({jobs})', 'del.unfollowHelp': 'Eles não a baixarão de novo. Senão, apagada com seus arquivos, ela é baixada de novo na próxima execução.',
+    'del.redownloadNote': 'Seus downloads a baixarão de novo na próxima execução, a menos que você a remova deles abaixo.', 'del.unfollowed': 'Removida de {count} download(s).',
     'del.restore': 'Restaurar', 'del.restored': 'Obra restaurada', 'del.hiddenBanner': 'Esta obra está oculta (excluída em {time} por {by}). Só administradores a veem.',
     'del.hiddenLink': 'Obras ocultas ({count})', 'del.hiddenTitle': 'Obras ocultas', 'del.hiddenIntro': 'Obras excluídas ocultando-as. Abra uma para restaurá-la.',
     'err.confirmMismatch': 'O título digitado não confere.'

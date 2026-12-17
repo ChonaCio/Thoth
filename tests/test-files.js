@@ -243,6 +243,21 @@ const scanned = async id => until(async () => { const l = (await call('GET', '/a
   const kc = (await call('GET', '/api/files/works?q=kingdom')).data.works.find(w => w.path === 'Kingdom (Colored)');
   const kcv = kc && (await call('GET', `/api/series/${kc.id}`)).data;
   ok(kcv && kcv.series.edition === 'colored' && kcv.work && kcv.work.id === kingdom.id && kcv.books.length === 2 && kcv.editions.length === 3, 'the new Colored folder is a version of the kept work (Regular, Colored, Raw)');
+  // A version named without brackets ("Harbor Colored", "Harbor Raw": works of their own for the library) merged in
+  // with "delete the other folders": added as that version, not taken for repeats of the Regular chapters and deleted
+  book(path.join(A, 'Pier', 'Chapter 1.cbz')); book(path.join(A, 'Pier', 'Chapter 2.cbz'));
+  book(path.join(B, 'Harbor Colored', 'Chapter 1.cbz')); book(path.join(B, 'Harbor Colored', 'Chapter 2.cbz'));
+  book(path.join(B, 'Harbor Raw', 'Chapter 1.cbz'));
+  await call('POST', `/api/libraries/${LA}/scan`, {}); await call('POST', `/api/libraries/${LB}/scan`, {});
+  const pier = await until(async () => (await call('GET', '/api/files/works?q=pier')).data.works.find(w => w.path === 'Pier'));
+  const hw = await until(async () => { const w = (await call('GET', '/api/files/works?q=harbor')).data.works; return w.length === 2 && w; });
+  vj = (await call('POST', '/api/files/merge?wait=1', { target: pier.id, sources: hw.map(w => w.id), deleteSources: true })).data;
+  ok(vj.status === 'done' && !vj.failed.length && vj.moved === 3 && vj.skipped === 0 && lsA('Pier') === 'Chapter 1.cbz|Chapter 2.cbz' &&
+    lsA('Pier (Colored)') === 'Chapter 1.cbz|Chapter 2.cbz' && lsA('Pier (Raw)') === 'Chapter 1.cbz' && !fs.existsSync(path.join(B, 'Harbor Colored')) && !fs.existsSync(path.join(B, 'Harbor Raw')),
+    `"Harbor Colored" and "Harbor Raw" merged as new versions (Pier (Colored): ${lsA('Pier (Colored)')}; Pier (Raw): ${lsA('Pier (Raw)')}), their chapters kept, the old folders deleted`);
+  const pc = (await call('GET', '/api/files/works?q=pier')).data.works.find(w => w.path === 'Pier (Colored)');
+  const pcv = pc && (await call('GET', `/api/series/${pc.id}`)).data;
+  ok(pcv && pcv.series.edition === 'colored' && pcv.work && pcv.work.id === pier.id && pcv.editions.length === 3, 'the new folders are versions of the kept work (Regular, Colored, Raw)');
 
   // ---- a work folder's own cover image (cover.png…) when the work has no metadata cover ----
   book(path.join(A, 'Covered', 'Chapter 1.cbz'));

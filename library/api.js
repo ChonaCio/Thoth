@@ -207,7 +207,7 @@ function versionsOf(s, user) {
 // folder too, if nothing else is left in it). Files that can't be deleted (read-only library folder, no
 // permission) are reported and their books kept.
 async function deleteWorkFiles(targets) {
-  const failed = [];
+  const failed = [], gone = [];
   let deletedBooks = 0, deletedWorks = 0;
   for (const s of targets) {
     const lib = db.libraries[s.libraryId];
@@ -220,6 +220,7 @@ async function deleteWorkFiles(targets) {
         if (e.code !== 'ENOENT') { failed.push({ file: b.relPath, error: e.code === 'EROFS' ? 'read-only' : e.code === 'EACCES' || e.code === 'EPERM' ? 'no permission' : e.code || e.message }); continue; }
       }
       delete db.books[b.id];
+      gone.push(abs);
       deletedBooks++;
     }
     if (!Object.values(db.books).some(b => b.seriesId === s.id)) {
@@ -236,7 +237,11 @@ async function deleteWorkFiles(targets) {
   for (const r of Object.values(db.readlists)) r.bookIds = r.bookIds.filter(id => db.books[id]);
   store.reindex();
   store.saveLibrary();
-  return { deletedBooks, deletedWorks, failed };
+  // The download jobs forget the chapters deleted: downloaded again by their next run (unless the work was taken out
+  // of the jobs too)
+  let redownload = 0;
+  try { redownload = require('./downloads').forgetFiles(gone); } catch (e) { console.error('[library] download records after deleting:', e.message); }
+  return { deletedBooks, deletedWorks, failed, redownload };
 }
 
 /* ---------------- the works index (for tens of thousands of works) ----------------
@@ -1228,11 +1233,31 @@ async function handle(ctx) {
   //   hide:  logical delete; the work disappears for everyone, its files stay, rescans keep it hidden
   //   files: physical delete of the book files (and the work's folder if that leaves it empty);
   //          `confirm` must be the work's title
+  //   unfollow: true — also taken out of the download jobs that keep it up to date (else, deleted with its files, the
+  //          jobs download it again on their next run)
   // POST /api/series/:id/restore { scope } brings hidden works back
+  // GET /api/series/:id/download-jobs → { version: [job], work: [job] } the jobs that keep it (the version / the whole
+  //   work) up to date: [{ jobId, name, key, title, auto }]
+  if ((m = /^\/api\/series\/([\w-]+)\/download-jobs$/.exec(p)) && method === 'GET') {
+    requireAdmin();
+    const s = getSeries(user, m[1]);
+    const downloads = require('./downloads');
+    const all = downloads.jobsOfSeries(versionsOf(s, user).map(x => x.id));
+    const mine = downloads.jobsOfSeries([s.id]);
+    return send(200, { version: mine, work: all });
+  }
   if ((m = /^\/api\/series\/([\w-]+)\/(delete|restore)$/.exec(p)) && method === 'POST') {
     requireAdmin();
     const s = getSeries(user, m[1]);
     const targets = body.scope === 'work' ? versionsOf(s, user) : [s];
+    // (taken out of the download jobs first: which jobs keep it is worked out from its folders and matches)
+    let unfollowed = [];
+    if (m[2] === 'delete' && body.unfollow === true) {
+      if (body.mode === 'files') { const title = store.seriesMeta(s).title; if (searchable(clean(body.confirm, 300)) !== searchable(title.trim())) throw httpError(400, 'confirmMismatch'); }
+      const downloads = require('./downloads');
+      for (const x of downloads.jobsOfSeries(targets.map(t => t.id))) { try { downloads.removeWork(x.jobId, x.key); unfollowed.push({ jobId: x.jobId, name: x.name, title: x.title }); } catch { /* gone */ } }
+      if (unfollowed.length) console.log(`[downloads] ${user.username} took "${store.seriesMeta(s).title}" out of ${unfollowed.length} download job(s)`);
+    }
     if (m[2] === 'restore') {
       let restored = 0;
       for (const x of targets) if (x.hidden) { delete x.hidden; restored++; }
@@ -1245,13 +1270,13 @@ async function handle(ctx) {
       if (searchable(clean(body.confirm, 300)) !== searchable(title.trim())) throw httpError(400, 'confirmMismatch');
       const result = await deleteWorkFiles(targets);
       console.log(`[library] ${user.username} deleted the files of "${title}": ${result.deletedBooks} book(s), ${result.deletedWorks} work(s) removed, ${result.failed.length} failed`);
-      return send(200, result);
+      return send(200, Object.assign(result, { unfollowed }));
     }
     const at = new Date().toISOString();
     for (const x of targets) x.hidden = { at, by: user.username };
     store.saveLibrary();
     console.log(`[library] ${user.username} hid ${targets.length} work(s): "${store.seriesMeta(s).title}"`);
-    return send(200, { hidden: targets.length });
+    return send(200, { hidden: targets.length, unfollowed });
   }
 
   // ---- online metadata (admins) ----
